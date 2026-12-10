@@ -46,6 +46,10 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 - Chrome corta el reconocimiento cada tanto; Pulso lo reinicia solo.
 - Usá un micrófono decente cerca del presentador: la calidad depende mucho de eso.
 
+## Cierre de la charla
+
+En la pantalla grande, **🏁 Cerrar charla** muestra el resumen: pico de conectados, preguntas (y cuántas por voz), votos, reacciones por emoji y las 3 preguntas más votadas. Los celus reciben el mismo resumen por Realtime broadcast con un "¡Gracias por participar!".
+
 ## Seguridad (RLS)
 
 - `anon` puede **leer** e **insertar** en `rooms`, `questions`, `reactions` (solo las columnas necesarias).

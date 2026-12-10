@@ -179,8 +179,11 @@ function HostView(code) {
   let channel = null;
   const questions = new Map();
   const nodes = new Map();
+  let roomRef = null, peak = 0;
 
   const countEl = h('span', { class: 'count-num' }, '0');
+  const closing = h('div', { class: 'closing hidden' });
+  const closeBtn = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => openClosing() }, '🏁 Cerrar charla');
   const feed = h('ol', { class: 'feed' });
   const emptyEl = h('p', { class: 'feed-empty muted' }, 'Todavía no hay preguntas. ¡Escaneá el QR y mandá la primera!');
   const qrCanvas = h('canvas', { class: 'qr' });
@@ -198,6 +201,7 @@ function HostView(code) {
         joinUrlEl,
         h('div', { class: 'count' }, h('span', { class: 'live-dot' }), countEl, h('span', { class: 'count-label' }, ' conectados')),
         captions.button,
+        closeBtn,
       ),
       h('section', { class: 'host-main' },
         h('h2', { class: 'section-title' }, 'Preguntas'),
@@ -208,7 +212,27 @@ function HostView(code) {
     reactionLayer,
     spotlight,
     captions.bar,
+    closing,
   );
+
+  async function openClosing() {
+    if (!roomRef) return;
+    const list = sortQuestions(questions.values());
+    const counts = await Promise.all(EMOJIS.map((emoji) =>
+      supabase.from('reactions').select('id', { count: 'exact', head: true }).eq('room_id', roomRef.id).eq('emoji', emoji)
+        .then(({ count }) => count || 0)));
+    const summary = {
+      peak,
+      questions: list.length,
+      voice: list.filter((q) => q.source === 'voice').length,
+      votes: list.reduce((a, q) => a + q.votes, 0),
+      reactions: Object.fromEntries(EMOJIS.map((e, i) => [e, counts[i]])),
+      top: list.slice(0, 3).map((q) => ({ text: q.text, votes: q.votes, source: q.source })),
+    };
+    renderClosing(closing, code, summary, () => closing.classList.add('hidden'));
+    closing.classList.remove('hidden');
+    channel?.send({ type: 'broadcast', event: 'closing', payload: summary });
+  }
 
   // QR: si el host abrió en localhost, apuntamos a la IP de la red local para que el celu llegue.
   (async () => {
@@ -294,10 +318,11 @@ function HostView(code) {
     try { room = await getRoom(code); } catch (e) { return errorView('No pudimos conectar con la base.', e.message); }
     if (!alive) return;
     if (!room) return errorView(`No existe la sala ${code}.`);
+    roomRef = room;
 
     channel = roomChannel(room, {
       presenceKey: `host-${deviceId}`,
-      onPresence: (n) => { countEl.textContent = n; },
+      onPresence: (n) => { countEl.textContent = n; peak = Math.max(peak, n); },
       onQuestion: (q) => { questions.set(q.id, q); render(); },
       onReaction: (r) => burst(r.emoji),
       // Un celu que recién entra pide el estado: le mandamos si están activos y las últimas líneas.
@@ -317,6 +342,51 @@ function HostView(code) {
   })();
 
   return () => { alive = false; captions.stop(); channel && supabase.removeChannel(channel); };
+}
+
+// ───────────────────────── cierre de la charla ─────────────────────────
+function countUp(el, to, ms = 1200) {
+  const t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / ms);
+    el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3)));
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function renderClosing(root, code, s, onBack, { compact = false } = {}) {
+  const totalReactions = Object.values(s.reactions).reduce((a, b) => a + b, 0);
+  const stat = (n, label) => {
+    const num = h('strong', {}, '0');
+    countUp(num, n);
+    return h('div', { class: 'stat' }, num, h('span', {}, label));
+  };
+  const maxR = Math.max(1, ...Object.values(s.reactions));
+  const medals = ['🥇', '🥈', '🥉'];
+  root.replaceChildren(h('div', { class: `closing-card${compact ? ' compact' : ''}` },
+    h('p', { class: 'closing-kicker' }, `Sala ${code} · resumen`),
+    h('h2', { class: 'closing-title' }, compact ? '¡Gracias por participar!' : '¡Gracias!'),
+    h('div', { class: 'stats' },
+      stat(s.peak, 'personas conectadas'),
+      stat(s.questions, 'preguntas'),
+      stat(s.voice, 'por voz 🎤'),
+      stat(s.votes, 'votos 👍'),
+      stat(totalReactions, 'reacciones'),
+    ),
+    h('div', { class: 'reaction-bars' }, Object.entries(s.reactions).map(([e, n]) =>
+      h('div', { class: 'rbar' }, h('span', { class: 'rbar-emoji' }, e),
+        h('div', { class: 'rbar-track' }, h('div', { class: 'rbar-fill', style: `width:${(n / maxR) * 100}%` })),
+        h('span', { class: 'rbar-n' }, String(n))))),
+    s.top.length ? h('div', { class: 'top3' },
+      h('h3', {}, 'Las más votadas'),
+      s.top.map((q, i) => h('div', { class: 'top-q' },
+        h('span', { class: 'top-medal' }, medals[i]),
+        h('p', {}, q.source === 'voice' ? '🎤 ' : '', q.text),
+        h('span', { class: 'top-votes' }, `${q.votes} 👍`)))) : null,
+    h('button', { class: 'btn btn-ghost', onclick: onBack }, compact ? 'Cerrar' : 'Volver a la sala'),
+    compact ? null : h('p', { class: 'muted small closing-foot' }, 'Hecho con Pulso + Supabase Realtime'),
+  ));
 }
 
 // ───────────────────────── subtítulos (host) ─────────────────────────
@@ -544,6 +614,7 @@ function JoinView(code) {
 
   // Subtítulos en vivo (los genera el host)
   const caps = joinCaptions();
+  const closingView = h('div', { class: 'closing hidden' });
 
   app.append(h('main', { class: 'join-wrap' },
     h('header', { class: 'join-header' },
@@ -558,7 +629,7 @@ function JoinView(code) {
     h('h3', { class: 'section-title small' }, 'Preguntas de la sala'),
     listEmpty,
     list,
-  ), caps.view);
+  ), caps.view, closingView);
 
   function buildVoice() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -694,7 +765,13 @@ function JoinView(code) {
       presenceKey: deviceId,
       onPresence: (n) => { countEl.textContent = `${n} en la sala`; },
       onQuestion: (q) => { questions.set(q.id, q); renderList(); },
-      onBroadcast: caps.handlers,
+      onBroadcast: {
+        ...caps.handlers,
+        closing: (summary) => {
+          renderClosing(closingView, code, summary, () => closingView.classList.add('hidden'), { compact: true });
+          closingView.classList.remove('hidden');
+        },
+      },
     });
     channel.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
