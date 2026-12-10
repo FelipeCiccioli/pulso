@@ -6,6 +6,10 @@ ROOT=$(cd "$(dirname "$0")" && pwd)
 REMOTE=$(git -C "$ROOT" remote get-url origin)
 TMP=$(mktemp -d)
 cp -R "$ROOT/public/." "$TMP/"
+# Cache-busting: GitHub Pages cachea 10 min; con ?v=<commit> cada deploy baja archivos nuevos.
+V=$(git -C "$ROOT" rev-parse --short HEAD)-$(date +%s)
+sed -i '' -e "s|src=\"app.js\"|src=\"app.js?v=$V\"|" -e "s|href=\"styles.css\"|href=\"styles.css?v=$V\"|" "$TMP/index.html"
+sed -i '' -e "s|from './config.js'|from './config.js?v=$V'|" "$TMP/app.js"
 cp "$TMP/index.html" "$TMP/404.html"
 touch "$TMP/.nojekyll"
 rm -f "$TMP/_redirects"
