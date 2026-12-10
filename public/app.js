@@ -185,6 +185,7 @@ function HostView(code) {
   const closing = h('div', { class: 'closing hidden' });
   const closeBtn = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => openClosing() }, '🏁 Cerrar charla');
   const interp = interpreterBox();
+  const lights = lightsControl((event, payload) => channel?.send({ type: 'broadcast', event, payload }));
   const feed = h('ol', { class: 'feed' });
   const emptyEl = h('p', { class: 'feed-empty muted' }, 'Todavía no hay preguntas. ¡Escaneá el QR y mandá la primera!');
   const qrCanvas = h('canvas', { class: 'qr' });
@@ -203,6 +204,7 @@ function HostView(code) {
         h('div', { class: 'count' }, h('span', { class: 'live-dot' }), countEl, h('span', { class: 'count-label' }, ' conectados')),
         captions.button,
         interp.button,
+        lights.button,
         closeBtn,
       ),
       h('section', { class: 'host-main' },
@@ -215,6 +217,7 @@ function HostView(code) {
     spotlight,
     captions.bar,
     interp.box,
+    lights.panel,
     closing,
   );
 
@@ -329,7 +332,7 @@ function HostView(code) {
       onQuestion: (q) => { questions.set(q.id, q); render(); },
       onReaction: (r) => burst(r.emoji),
       // Un celu que recién entra pide el estado: le mandamos si están activos y las últimas líneas.
-      onBroadcast: { caption_sync_request: () => captions.sendSnapshot() },
+      onBroadcast: { caption_sync_request: () => { captions.sendSnapshot(); lights.resend(); } },
     });
     channel.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
@@ -344,7 +347,7 @@ function HostView(code) {
     });
   })();
 
-  return () => { alive = false; captions.stop(); interp.stop(); channel && supabase.removeChannel(channel); };
+  return () => { alive = false; captions.stop(); interp.stop(); lights.stop(); channel && supabase.removeChannel(channel); };
 }
 
 // ───────────────────────── intérprete LSA (host) ─────────────────────────
@@ -402,6 +405,132 @@ function interpreterBox() {
   window.addEventListener('keydown', onKey);
   paint();
   return { button, box, stop: () => { window.removeEventListener('keydown', onKey); stop(); } };
+}
+
+// ───────────────────────── show de luces ─────────────────────────
+// Estilo CrowdScreen / Live Light: cada celu es un píxel de un show sincronizado.
+// El host difunde {mode, startAt, sentAt}; cada celu calcula el color con su reloj
+// corregido, así no hace falta mandar un mensaje por cuadro.
+// Sin estrobo: ningún efecto parpadea a más de 2 veces por segundo (fotosensibilidad).
+const LIGHT_MODES = [
+  ['latido', '❤️ Latido'],
+  ['arcoiris', '🌈 Arcoíris'],
+  ['ola', '🌊 Ola'],
+  ['fiesta', '🎉 Fiesta'],
+];
+const FIESTA = ['#ff4d6d', '#ffb347', '#3ddc97', '#4dabff', '#b15cff', '#ffe14d'];
+
+function lightColor(mode, t, pos = 0.5, seed = 0) {
+  const s = t / 1000;
+  if (mode === 'latido') {
+    const ph = (s * 72 / 60) % 1; // 72 lpm
+    const g = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
+    const i = Math.max(g(ph, 0.05, 0.06), 0.65 * g(ph, 0.28, 0.07));
+    return `hsl(350 95% ${6 + 52 * i}%)`;
+  }
+  if (mode === 'arcoiris') return `hsl(${(s * 50) % 360} 90% 55%)`;
+  if (mode === 'ola') {
+    const d = (((s * 0.45 - pos) % 1) + 1) % 1; // banda que recorre la sala de izquierda a derecha
+    const i = Math.exp(-((Math.min(d, 1 - d) * 7) ** 2));
+    return `hsl(${190 + pos * 140} 95% ${5 + 58 * i}%)`;
+  }
+  if (mode === 'fiesta') {
+    const beat = Math.floor(s * 2); // 2 por segundo, debajo del umbral de 3 Hz
+    const n = Math.abs(Math.sin((beat + 1) * 12.9898 + seed * 78.233) * 43758.5453) % 1;
+    return FIESTA[Math.floor(n * FIESTA.length)];
+  }
+  return '#000';
+}
+
+function lightsControl(send) {
+  let state = { mode: 'off', startAt: 0 };
+  let raf = 0;
+  const swatch = h('div', { class: 'lights-swatch' });
+  const modeBtns = LIGHT_MODES.map(([id, label]) =>
+    h('button', { class: 'btn btn-ghost btn-small', 'data-mode': id, onclick: () => setMode(id) }, label));
+  const panel = h('div', { class: 'lights-panel hidden' },
+    swatch,
+    h('div', { class: 'lights-copy' }, h('strong', {}, '💡 ¡Levanten los celus!'), h('span', { class: 'muted' }, 'Cada pantalla es un píxel del show')),
+    h('div', { class: 'lights-modes' }, modeBtns,
+      h('button', { class: 'btn btn-small', onclick: () => setMode('off') }, 'Apagar')),
+  );
+  const button = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => setMode(state.mode === 'off' ? 'latido' : 'off') });
+
+  function broadcast() { send('lights', { ...state, sentAt: Date.now() }); }
+  function setMode(mode) {
+    state = { mode, startAt: Date.now() };
+    broadcast();
+    paint();
+  }
+  function tick() {
+    swatch.style.background = lightColor(state.mode, Date.now() - state.startAt, 0.5);
+    raf = requestAnimationFrame(tick);
+  }
+  function paint() {
+    const on = state.mode !== 'off';
+    button.textContent = on ? '💡 Apagar luces' : '💡 Show de luces';
+    button.classList.toggle('is-on', on);
+    panel.classList.toggle('hidden', !on);
+    modeBtns.forEach((b) => b.classList.toggle('is-on', b.dataset.mode === state.mode));
+    cancelAnimationFrame(raf);
+    if (on) tick();
+  }
+  paint();
+  return { button, panel, resend: () => state.mode !== 'off' && broadcast(), stop: () => { if (state.mode !== 'off') setMode('off'); } };
+}
+
+function joinLights() {
+  const SEATS = [['izq', 'Izquierda', 0.1], ['centro', 'Centro', 0.5], ['der', 'Derecha', 0.9]];
+  const seed = Math.random();
+  let pos = (() => { try { const v = localStorage.getItem('pulso:seat'); return v == null ? null : Number(v); } catch { return null; } })();
+  let state = { mode: 'off' }, offset = 0, raf = 0, dismissed = false, wakeLock = null;
+
+  const label = h('div', { class: 'lights-label' });
+  const picker = h('div', { class: 'seat-picker' },
+    h('p', {}, '💡 Show de luces'),
+    h('p', { class: 'seat-q' }, '¿De qué lado de la sala estás?'),
+    h('div', { class: 'seat-btns' }, SEATS.map(([, name, p]) =>
+      h('button', { class: 'btn', onclick: () => choose(p + (Math.random() - 0.5) * 0.15) }, name))),
+    h('button', { class: 'btn btn-ghost btn-small', onclick: () => choose(Math.random()) }, 'No sé'),
+  );
+  const exit = h('button', { class: 'lights-exit', 'aria-label': 'Salir del show', onclick: () => { dismissed = true; paint(); } }, '✕');
+  const view = h('div', { class: 'lights-view hidden', onclick: (e) => { if (e.target === view) goFull(); } }, picker, label, exit);
+
+  function choose(p) {
+    pos = Math.max(0, Math.min(1, p));
+    try { localStorage.setItem('pulso:seat', String(pos)); } catch {}
+    goFull();
+    paint();
+  }
+  async function goFull() {
+    try { await document.documentElement.requestFullscreen?.(); } catch {}
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+    navigator.vibrate?.(30);
+  }
+  function tick() {
+    view.style.background = lightColor(state.mode, Date.now() + offset - state.startAt, pos ?? 0.5, seed);
+    raf = requestAnimationFrame(tick);
+  }
+  function paint() {
+    const on = state.mode !== 'off' && !dismissed;
+    view.classList.toggle('hidden', !on);
+    picker.hidden = pos != null;
+    label.textContent = (LIGHT_MODES.find(([id]) => id === state.mode)?.[1] || '') + ' · levantá el celu';
+    cancelAnimationFrame(raf);
+    if (on && pos != null) tick(); else view.style.background = '#000';
+    if (!on) { try { wakeLock?.release(); } catch {} wakeLock = null; if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); }
+  }
+  return {
+    view,
+    handlers: {
+      lights: (p) => {
+        offset = (p.sentAt || Date.now()) - Date.now(); // reloj del host ≈ reloj local + offset
+        if (p.mode !== state.mode) dismissed = false;
+        state = p;
+        paint();
+      },
+    },
+  };
 }
 
 // ───────────────────────── cierre de la charla ─────────────────────────
@@ -675,6 +804,7 @@ function JoinView(code) {
   // Subtítulos en vivo (los genera el host)
   const caps = joinCaptions();
   const closingView = h('div', { class: 'closing hidden' });
+  const lightsView = joinLights();
 
   app.append(h('main', { class: 'join-wrap' },
     h('header', { class: 'join-header' },
@@ -689,7 +819,7 @@ function JoinView(code) {
     h('h3', { class: 'section-title small' }, 'Preguntas de la sala'),
     listEmpty,
     list,
-  ), caps.view, closingView);
+  ), caps.view, closingView, lightsView.view);
 
   function buildVoice() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -827,6 +957,7 @@ function JoinView(code) {
       onQuestion: (q) => { questions.set(q.id, q); renderList(); },
       onBroadcast: {
         ...caps.handlers,
+        ...lightsView.handlers,
         closing: (summary) => {
           renderClosing(closingView, code, summary, () => closingView.classList.add('hidden'), { compact: true });
           closingView.classList.remove('hidden');

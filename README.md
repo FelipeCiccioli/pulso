@@ -57,6 +57,14 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 
 Un avatar que traduzca a LSA **no** es pasar texto palabra por palabra: la LSA tiene gramática propia y no hay hoy un avatar de LSA listo para integrar (los que existen son de Libras o ASL). Lo encararíamos junto a intérpretes y a la Confederación Argentina de Sordos (CAS), y mientras tanto Pulso prioriza intérpretes humanos.
 
+## 💡 Show de luces
+
+Inspirado en CrowdScreen / Live Light: en la pantalla grande, **💡 Show de luces** convierte cada celu del público en un píxel de un show sincronizado. Efectos: ❤️ Latido, 🌈 Arcoíris, 🌊 Ola (recorre la sala de izquierda a derecha según el lado que eligió cada persona) y 🎉 Fiesta.
+
+- Va todo por Realtime broadcast: el host manda solo `{modo, inicio, hora}` y cada celu calcula su color con el reloj corregido, sin mensajes por cuadro.
+- Pantalla completa y Wake Lock para que la pantalla no se apague.
+- **Sin estrobo**: ningún efecto cambia más de 2 veces por segundo, por personas fotosensibles.
+
 ## Cierre de la charla
 
 En la pantalla grande, **🏁 Cerrar charla** muestra el resumen: pico de conectados, preguntas (y cuántas por voz), votos, reacciones por emoji y las 3 preguntas más votadas. Los celus reciben el mismo resumen por Realtime broadcast con un "¡Gracias por participar!".

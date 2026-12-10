@@ -252,3 +252,22 @@ body:has(.interp:not(.hidden)) .caption-bar { left: 2vw; transform: none; width:
 body:has(.interp[data-size="l"]:not(.hidden)) .caption-bar { width: calc(96vw - 38vw - 2vw); }
 body:has(.interp[data-size="s"]:not(.hidden)) .caption-bar { width: calc(96vw - 18vw - 2vw); }
 body:has(.interp:not(.hidden)) .host-main { padding-bottom: 45vh; }
+
+/* ───────── show de luces ───────── */
+.lights-panel {
+  position: fixed; top: 2vh; left: 50%; transform: translateX(-50%); z-index: 70; width: min(94vw, 1100px);
+  display: flex; align-items: center; gap: 1rem; padding: .8rem 1rem; border-radius: 20px;
+  background: rgba(15,15,24,.92); border: 1px solid var(--border); box-shadow: 0 10px 40px rgba(0,0,0,.5);
+}
+.lights-swatch { width: 64px; height: 64px; border-radius: 16px; flex: none; box-shadow: 0 0 40px currentColor; }
+.lights-copy { display: flex; flex-direction: column; gap: .15rem; font-size: 1.3rem; }
+.lights-modes { display: flex; flex-wrap: wrap; gap: .4rem; margin-left: auto; justify-content: flex-end; }
+.lights-modes .is-on { border-color: var(--accent-2); color: var(--accent-2); }
+
+.lights-view { position: fixed; inset: 0; z-index: 95; background: #000; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+.lights-label { position: absolute; bottom: calc(18px + env(safe-area-inset-bottom)); left: 0; right: 0; text-align: center; color: rgba(255,255,255,.55); font-weight: 700; font-size: .95rem; mix-blend-mode: difference; pointer-events: none; }
+.lights-exit { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: rgba(0,0,0,.35); color: #fff; font-size: 1.1rem; cursor: pointer; }
+.seat-picker { display: flex; flex-direction: column; align-items: center; gap: 1rem; padding: 24px 16px; text-align: center; color: #fff; }
+.seat-picker p { margin: 0; font-size: 1.6rem; font-weight: 800; }
+.seat-picker .seat-q { font-size: 1.15rem; font-weight: 500; color: #cfcfe0; }
+.seat-btns { display: flex; gap: .6rem; flex-wrap: wrap; justify-content: center; }
