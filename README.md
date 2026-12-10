@@ -1,0 +1,47 @@
+# Pulso
+
+Sala en vivo para charlas: el público participa desde el celu y todo aparece al instante en la pantalla del presentador.
+Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
+
+## Puesta en marcha (5 minutos)
+
+1. Creá un proyecto en [supabase.com](https://supabase.com).
+2. **SQL Editor → New query** → pegá `supabase/schema.sql` → **Run**.
+3. **Project Settings → API**: copiá `Project URL` y la `anon public` key en `public/config.js`.
+4. Levantá el servidor:
+   ```bash
+   python3 server.py --https
+   ```
+   Abrí `https://localhost:5173` en la compu (aceptá la advertencia del certificado autofirmado).
+5. Tocá **Crear sala**. El QR ya apunta a la IP de tu red local: escanealo con el celu (misma Wi‑Fi), aceptá la advertencia y listo.
+
+> La voz (Web Speech API) solo funciona en contexto seguro (HTTPS). Por `http://` el botón de voz se oculta y queda el campo de texto.
+> Funciona en Chrome Android y Safari iOS ≥ 14.5. Firefox no la soporta → solo texto.
+
+## Deploy (HTTPS real, sin advertencias)
+
+- **Netlify**: arrastrá la carpeta `public/` a app.netlify.com/drop (ya incluye `_redirects`).
+- **Vercel**: `vercel` desde la raíz (usa `vercel.json`, sirve `public/`).
+
+## Rutas
+
+| Ruta | Qué es |
+|---|---|
+| `/` | Crear sala (o entrar con un código) |
+| `/host/:code` | Pantalla grande: QR, conectados, feed por votos, reacciones, destacar |
+| `/join/:code` | Celu: reacciones, pregunta por texto o voz, votar 👍 |
+
+## Subtítulos en vivo
+
+- En la pantalla grande, tocá **💬 Activar subtítulos** (o la tecla **C**). La compu del presentador escucha su micrófono (Chrome, es-AR) y transcribe.
+- El texto aparece en una franja abajo de la pantalla grande y en los celus, en **💬 Subtítulos en vivo**, con letra ajustable (A− / A+).
+- Viaja por Realtime *broadcast*: no se guarda en la base. Un celu que entra tarde recibe las últimas ~15 frases.
+- Chrome corta el reconocimiento cada tanto; Pulso lo reinicia solo.
+- Usá un micrófono decente cerca del presentador: la calidad depende mucho de eso.
+
+## Seguridad (RLS)
+
+- `anon` puede **leer** e **insertar** en `rooms`, `questions`, `reactions` (solo las columnas necesarias).
+- En `questions` solo puede **actualizar** `votes` y `highlighted` (grant por columna + policy de update).
+- Los votos usan la función `vote_question(qid)` para incrementar atómicamente.
+- 1 voto por pregunta por dispositivo, controlado en `localStorage` (no es anti‑trampa, es lo pedido).

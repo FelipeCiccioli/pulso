@@ -1,0 +1,673 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import QRCode from 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+const EMOJIS = ['🔥', '👏', '😂', '🤯'];
+const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ'; // sin I, L, O para no confundir
+const app = document.getElementById('app');
+
+const supabase = SUPABASE_URL && SUPABASE_ANON_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { realtime: { params: { eventsPerSecond: 20 } } })
+  : null;
+
+// ───────────────────────── utilidades ─────────────────────────
+const h = (tag, attrs = {}, ...children) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null) el.append(c);
+  return el;
+};
+
+const deviceId = (() => {
+  try {
+    let id = localStorage.getItem('pulso:device');
+    if (!id) { id = crypto.randomUUID(); localStorage.setItem('pulso:device', id); }
+    return id;
+  } catch { return crypto.randomUUID(); }
+})();
+
+const sortQuestions = (list) =>
+  [...list].sort((a, b) => b.votes - a.votes || new Date(a.created_at) - new Date(b.created_at));
+
+function navigate(path) {
+  history.pushState({}, '', path);
+  route();
+}
+
+let cleanup = null;
+function mount(fn) {
+  if (cleanup) { cleanup(); cleanup = null; }
+  app.replaceChildren();
+  cleanup = fn() || null;
+}
+
+function toast(msg) {
+  const t = h('div', { class: 'toast' }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2600);
+}
+
+async function getRoom(code) {
+  const { data, error } = await supabase.from('rooms').select('*').eq('code', code).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+// Canal compartido por host y público: presence + cambios de la base.
+function roomChannel(room, { presenceKey, onQuestion, onReaction, onPresence, onBroadcast = {} }) {
+  const ch = supabase.channel(`room:${room.code}`, { config: { presence: { key: presenceKey }, broadcast: { self: false } } });
+
+  // Subtítulos y otros mensajes efímeros: viajan por broadcast, no tocan la base.
+  for (const [event, fn] of Object.entries(onBroadcast)) {
+    ch.on('broadcast', { event }, ({ payload }) => fn(payload));
+  }
+
+  ch.on('presence', { event: 'sync' }, () => {
+    const state = ch.presenceState();
+    const audience = Object.values(state).filter((metas) => metas.some((m) => m.role === 'audience')).length;
+    onPresence?.(audience);
+  });
+
+  if (onQuestion) {
+    ch.on('postgres_changes', { event: '*', schema: 'public', table: 'questions', filter: `room_id=eq.${room.id}` },
+      (p) => p.new?.id && onQuestion(p.new, p.eventType));
+  }
+  if (onReaction) {
+    ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reactions', filter: `room_id=eq.${room.id}` },
+      (p) => onReaction(p.new));
+  }
+  return ch;
+}
+
+async function loadQuestions(roomId) {
+  const { data, error } = await supabase.from('questions').select('*').eq('room_id', roomId);
+  if (error) throw error;
+  return data;
+}
+
+function errorView(title, detail) {
+  app.replaceChildren(h('main', { class: 'center-screen' },
+    h('h1', { class: 'logo' }, 'Pulso'),
+    h('p', { class: 'muted big' }, title),
+    detail ? h('p', { class: 'muted' }, detail) : null,
+    h('a', { class: 'btn', href: '/', onclick: (e) => { e.preventDefault(); navigate('/'); } }, 'Volver al inicio'),
+  ));
+}
+
+// ───────────────────────── vista: home ─────────────────────────
+function HomeView() {
+  document.body.className = 'theme-dark';
+  const btn = h('button', { class: 'btn btn-xl', onclick: create }, 'Crear sala');
+  const joinInput = h('input', { class: 'input code-input', maxlength: 4, placeholder: 'CÓDIGO', autocapitalize: 'characters', autocomplete: 'off' });
+
+  async function create() {
+    btn.disabled = true; btn.textContent = 'Creando…';
+    for (let i = 0; i < 6; i++) {
+      const code = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => CODE_LETTERS[n % CODE_LETTERS.length]).join('');
+      const { error } = await supabase.from('rooms').insert({ code });
+      if (!error) return navigate(`/host/${code}`);
+      if (error.code !== '23505') { toast(`No se pudo crear la sala: ${error.message}`); break; }
+    }
+    btn.disabled = false; btn.textContent = 'Crear sala';
+  }
+
+  app.append(h('main', { class: 'center-screen' },
+    h('h1', { class: 'logo' }, 'Pulso'),
+    h('p', { class: 'muted big' }, 'Tu charla, en vivo. El público participa desde el celu.'),
+    btn,
+    h('form', { class: 'join-form', onsubmit: (e) => {
+      e.preventDefault();
+      const c = joinInput.value.trim().toUpperCase();
+      if (/^[A-Z]{4}$/.test(c)) navigate(`/join/${c}`); else toast('El código tiene 4 letras');
+    } }, joinInput, h('button', { class: 'btn btn-ghost' }, 'Entrar')),
+  ));
+}
+
+// ───────────────────────── vista: host ─────────────────────────
+function HostView(code) {
+  document.body.className = 'theme-dark host';
+  let alive = true;
+  let channel = null;
+  const questions = new Map();
+  const nodes = new Map();
+
+  const countEl = h('span', { class: 'count-num' }, '0');
+  const feed = h('ol', { class: 'feed' });
+  const emptyEl = h('p', { class: 'feed-empty muted' }, 'Todavía no hay preguntas. ¡Escaneá el QR y mandá la primera!');
+  const qrCanvas = h('canvas', { class: 'qr' });
+  const joinUrlEl = h('div', { class: 'join-url muted' });
+  const reactionLayer = h('div', { class: 'reaction-layer', 'aria-hidden': 'true' });
+  const spotlight = h('div', { class: 'spotlight hidden' });
+  const captions = hostCaptions((event, payload) => channel?.send({ type: 'broadcast', event, payload }));
+
+  app.append(
+    h('div', { class: 'host-grid' },
+      h('aside', { class: 'host-side' },
+        h('div', { class: 'brand' }, 'Pulso'),
+        h('div', { class: 'qr-wrap' }, qrCanvas),
+        h('div', { class: 'room-code' }, code),
+        joinUrlEl,
+        h('div', { class: 'count' }, h('span', { class: 'live-dot' }), countEl, h('span', { class: 'count-label' }, ' conectados')),
+        captions.button,
+      ),
+      h('section', { class: 'host-main' },
+        h('h2', { class: 'section-title' }, 'Preguntas'),
+        emptyEl,
+        feed,
+      ),
+    ),
+    reactionLayer,
+    spotlight,
+    captions.bar,
+  );
+
+  // QR: si el host abrió en localhost, apuntamos a la IP de la red local para que el celu llegue.
+  (async () => {
+    let origin = location.origin;
+    if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+      try { const r = await fetch('/lan.json'); if (r.ok) origin = (await r.json()).origin || origin; } catch {}
+    }
+    const url = `${origin}/join/${code}`;
+    joinUrlEl.textContent = url.replace(/^https?:\/\//, '');
+    await QRCode.toCanvas(qrCanvas, url, { width: 520, margin: 1, color: { dark: '#0b0b12', light: '#ffffff' } });
+  })();
+
+  function questionNode(q) {
+    const textEl = h('p', { class: 'q-text' });
+    const votesEl = h('div', { class: 'q-votes' });
+    const btn = h('button', { class: 'btn btn-small', onclick: () => toggleHighlight(q.id) });
+    const li = h('li', { class: 'q enter' },
+      votesEl, h('div', { class: 'q-body' }, textEl), btn);
+    li.addEventListener('animationend', () => li.classList.remove('enter'), { once: true });
+    li._update = (q) => {
+      textEl.replaceChildren(q.source === 'voice' ? h('span', { class: 'mic', title: 'Por voz' }, '🎤 ') : '', q.text);
+      votesEl.replaceChildren(h('strong', {}, String(q.votes)), h('span', {}, '👍'));
+      btn.textContent = q.highlighted ? 'Quitar' : 'Destacar';
+      li.classList.toggle('is-highlighted', q.highlighted);
+    };
+    return li;
+  }
+
+  function render() {
+    const sorted = sortQuestions(questions.values());
+    emptyEl.hidden = sorted.length > 0;
+    // FLIP: medimos antes, reordenamos, animamos el desplazamiento.
+    const before = new Map([...nodes].map(([id, n]) => [id, n.getBoundingClientRect().top]));
+    sorted.forEach((q) => {
+      let n = nodes.get(q.id);
+      if (!n) { n = questionNode(q); nodes.set(q.id, n); }
+      n._update(q);
+      feed.append(n);
+    });
+    nodes.forEach((n, id) => {
+      const prev = before.get(id);
+      if (prev == null) return;
+      const dy = prev - n.getBoundingClientRect().top;
+      if (dy) n.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    });
+    renderSpotlight(sorted.find((q) => q.highlighted));
+  }
+
+  function renderSpotlight(q) {
+    if (!q) { spotlight.classList.add('hidden'); return; }
+    spotlight.replaceChildren(h('div', { class: 'spotlight-card' },
+      h('div', { class: 'spotlight-meta' }, q.source === 'voice' ? '🎤 Pregunta por voz' : 'Pregunta destacada', ` · ${q.votes} 👍`),
+      h('p', { class: 'spotlight-text' }, q.text),
+      h('button', { class: 'btn btn-ghost', onclick: () => toggleHighlight(q.id) }, 'Cerrar'),
+    ));
+    spotlight.classList.remove('hidden');
+  }
+
+  async function toggleHighlight(id) {
+    const q = questions.get(id);
+    const on = !q.highlighted;
+    // Optimista
+    for (const other of questions.values()) other.highlighted = on && other.id === id;
+    render();
+    const room_id = q.room_id;
+    if (on) await supabase.from('questions').update({ highlighted: false }).eq('room_id', room_id).eq('highlighted', true).neq('id', id);
+    const { error } = await supabase.from('questions').update({ highlighted: on }).eq('id', id);
+    if (error) toast(`Error: ${error.message}`);
+  }
+
+  function burst(emoji) {
+    const el = h('span', { class: 'float-emoji' }, emoji);
+    el.style.left = `${8 + Math.random() * 84}%`;
+    el.style.setProperty('--drift', `${(Math.random() - 0.5) * 160}px`);
+    el.style.setProperty('--dur', `${2.6 + Math.random() * 1.4}s`);
+    el.style.fontSize = `${48 + Math.random() * 40}px`;
+    el.addEventListener('animationend', () => el.remove());
+    reactionLayer.append(el);
+  }
+
+  (async () => {
+    let room;
+    try { room = await getRoom(code); } catch (e) { return errorView('No pudimos conectar con la base.', e.message); }
+    if (!alive) return;
+    if (!room) return errorView(`No existe la sala ${code}.`);
+
+    channel = roomChannel(room, {
+      presenceKey: `host-${deviceId}`,
+      onPresence: (n) => { countEl.textContent = n; },
+      onQuestion: (q) => { questions.set(q.id, q); render(); },
+      onReaction: (r) => burst(r.emoji),
+      // Un celu que recién entra pide el estado: le mandamos si están activos y las últimas líneas.
+      onBroadcast: { caption_sync_request: () => captions.sendSnapshot() },
+    });
+    channel.subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        await channel.track({ role: 'host' });
+        captions.sendSnapshot();
+        // Cargamos (o recargamos tras reconectar) el estado completo.
+        const list = await loadQuestions(room.id).catch(() => []);
+        list.forEach((q) => questions.set(q.id, q));
+        nodes.forEach((n) => n.classList.remove('enter'));
+        render();
+      }
+    });
+  })();
+
+  return () => { alive = false; captions.stop(); channel && supabase.removeChannel(channel); };
+}
+
+// ───────────────────────── subtítulos (host) ─────────────────────────
+// Escucha el micrófono de la compu del presentador y difunde el texto por broadcast.
+// Eventos: caption_status {on}, caption_final {id, text}, caption_interim {text}, caption_snapshot {on, lines}.
+function hostCaptions(send) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const MAX_LINES = 30;
+  const lines = []; // [{id, text}]
+  let on = false, rec = null, nextId = 1, interim = '', lastInterimSent = 0, interimTimer = null;
+
+  const finalEl = h('span', { class: 'cap-final' });
+  const interimEl = h('span', { class: 'cap-interim' });
+  const bar = h('div', { class: 'caption-bar hidden', 'aria-live': 'polite' }, h('div', { class: 'cap-text' }, h('p', { class: 'cap-inner' }, finalEl, interimEl)));
+  const button = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => toggle() });
+
+  const supported = !!SR && window.isSecureContext;
+  function paint() {
+    button.textContent = !supported ? 'Subtítulos: no disponible en este navegador' : on ? '⏹ Apagar subtítulos (C)' : '💬 Activar subtítulos (C)';
+    button.disabled = !supported;
+    button.classList.toggle('is-on', on);
+    bar.classList.toggle('hidden', !on);
+    // En pantalla: las últimas dos frases cerradas + lo que se está diciendo.
+    finalEl.textContent = lines.slice(-2).map((l) => l.text).join(' ') + (interim ? ' ' : '');
+    interimEl.textContent = interim;
+  }
+
+  function sendInterim() {
+    clearTimeout(interimTimer);
+    const wait = 150 - (Date.now() - lastInterimSent);
+    if (wait > 0) { interimTimer = setTimeout(sendInterim, wait); return; }
+    lastInterimSent = Date.now();
+    send('caption_interim', { text: interim });
+  }
+
+  function startRec() {
+    rec = new SR();
+    rec.lang = 'es-AR';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (ev) => {
+      let partial = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const text = ev.results[i][0].transcript.trim();
+        if (!text) continue;
+        if (ev.results[i].isFinal) {
+          const line = { id: nextId++, text: text.charAt(0).toUpperCase() + text.slice(1) };
+          lines.push(line);
+          if (lines.length > MAX_LINES) lines.shift();
+          send('caption_final', line);
+        } else {
+          partial += (partial ? ' ' : '') + text;
+        }
+      }
+      interim = partial;
+      sendInterim();
+      paint();
+    };
+    rec.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        toast('Sin permiso de micrófono para los subtítulos.');
+        setOn(false);
+      }
+      // no-speech / network / aborted: onend reinicia solo.
+    };
+    // Chrome corta el reconocimiento cada tanto (silencio, ~1 min): si seguimos activos, reiniciamos.
+    rec.onend = () => {
+      if (!on) return;
+      setTimeout(() => { if (on) { try { startRec(); } catch {} } }, 200);
+    };
+    rec.start();
+  }
+
+  function setOn(value) {
+    on = value;
+    interim = '';
+    if (on) { try { startRec(); } catch (e) { toast(`No se pudo iniciar: ${e.message}`); on = false; } }
+    else { try { rec?.abort(); } catch {} rec = null; }
+    send('caption_status', { on });
+    paint();
+  }
+
+  const toggle = () => supported && setOn(!on);
+  const onKey = (e) => {
+    if (e.key.toLowerCase() === 'c' && !e.metaKey && !e.ctrlKey && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) toggle();
+  };
+  window.addEventListener('keydown', onKey);
+  paint();
+
+  return {
+    button, bar,
+    sendSnapshot: () => send('caption_snapshot', { on, lines: lines.slice(-15), interim }),
+    stop: () => { window.removeEventListener('keydown', onKey); if (on) setOn(false); },
+  };
+}
+
+// ───────────────────────── subtítulos (celu) ─────────────────────────
+function joinCaptions() {
+  const SIZES = [18, 22, 28, 34, 42, 52];
+  let sizeIdx = (() => {
+    try {
+      const raw = localStorage.getItem('pulso:capsize');
+      const v = raw == null ? NaN : Number(raw);
+      return Number.isInteger(v) && v >= 0 && v < SIZES.length ? v : 2;
+    } catch { return 2; }
+  })();
+  let on = false, open = false;
+  const lines = new Map(); // id → text
+  let interim = '';
+
+  const statusEl = h('span', { class: 'cap-status' });
+  const openButton = h('button', { class: 'cap-open', type: 'button', onclick: () => setOpen(true) },
+    h('span', {}, '💬 Subtítulos en vivo'), statusEl);
+
+  const scroller = h('div', { class: 'cap-scroll', 'aria-live': 'polite' });
+  const offNote = h('p', { class: 'muted cap-off' }, 'El presentador todavía no activó los subtítulos. Apenas los active, aparecen acá.');
+  const sizeLabel = h('span', { class: 'cap-size' });
+  const view = h('div', { class: 'cap-view hidden', role: 'dialog', 'aria-label': 'Subtítulos en vivo' },
+    h('div', { class: 'cap-view-bar' },
+      h('button', { class: 'btn btn-ghost btn-small', onclick: () => setOpen(false) }, '← Volver'),
+      h('div', { class: 'cap-size-ctrl' },
+        h('button', { class: 'btn btn-ghost btn-small', 'aria-label': 'Achicar letra', onclick: () => resize(-1) }, 'A−'),
+        sizeLabel,
+        h('button', { class: 'btn btn-ghost btn-small', 'aria-label': 'Agrandar letra', onclick: () => resize(1) }, 'A+'),
+      ),
+    ),
+    offNote,
+    scroller,
+  );
+
+  function resize(d) {
+    sizeIdx = Math.max(0, Math.min(SIZES.length - 1, sizeIdx + d));
+    try { localStorage.setItem('pulso:capsize', sizeIdx); } catch {}
+    paint();
+  }
+
+  function setOpen(v) {
+    open = v;
+    view.classList.toggle('hidden', !open);
+    document.body.style.overflow = open ? 'hidden' : '';
+    paint();
+  }
+
+  function paint() {
+    statusEl.textContent = on ? 'EN VIVO' : 'apagados';
+    statusEl.classList.toggle('live', on);
+    openButton.classList.toggle('is-live', on);
+    offNote.hidden = on || lines.size > 0;
+    view.style.setProperty('--cap-size', `${SIZES[sizeIdx]}px`);
+    sizeLabel.textContent = `${SIZES[sizeIdx]}`;
+    if (!open) return;
+    const nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    const nodes = [...lines.values()].map((t) => h('p', { class: 'cap-line' }, t));
+    if (interim) nodes.push(h('p', { class: 'cap-line cap-line-interim' }, interim));
+    scroller.replaceChildren(...nodes);
+    if (nearBottom) scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  const addLine = (l) => { lines.set(l.id, l.text); while (lines.size > 200) lines.delete(lines.keys().next().value); };
+
+  return {
+    openButton, view,
+    handlers: {
+      caption_status: (p) => { on = !!p.on; if (!on) interim = ''; paint(); },
+      caption_final: (p) => { addLine(p); interim = ''; on = true; paint(); },
+      caption_interim: (p) => { interim = p.text || ''; on = true; paint(); },
+      caption_snapshot: (p) => { on = !!p.on; (p.lines || []).forEach(addLine); interim = p.interim || ''; paint(); },
+    },
+  };
+}
+
+// ───────────────────────── vista: público ─────────────────────────
+function JoinView(code) {
+  document.body.className = 'theme-dark join';
+  let alive = true;
+  let channel = null;
+  let room = null;
+  const questions = new Map();
+  const votesKey = `pulso:votes:${code}`;
+  const voted = new Set((() => { try { return JSON.parse(localStorage.getItem(votesKey) || '[]'); } catch { return []; } })());
+  const saveVotes = () => { try { localStorage.setItem(votesKey, JSON.stringify([...voted])); } catch {} };
+
+  const countEl = h('span', {}, '…');
+  const list = h('ul', { class: 'q-list' });
+  const listEmpty = h('p', { class: 'muted small' }, 'Sin preguntas todavía.');
+
+  // Reacciones
+  let lastTap = 0;
+  const reactionRow = h('div', { class: 'reactions' }, EMOJIS.map((emoji) =>
+    h('button', { class: 'reaction-btn', 'aria-label': `Reaccionar ${emoji}`, onclick: (e) => react(emoji, e.currentTarget) }, emoji)));
+
+  async function react(emoji, btn) {
+    const now = Date.now();
+    if (!room || now - lastTap < 120) return;
+    lastTap = now;
+    navigator.vibrate?.(12);
+    btn.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.25)' }, { transform: 'scale(1)' }], { duration: 220 });
+    const { error } = await supabase.from('reactions').insert({ room_id: room.id, emoji });
+    if (error) toast('No se pudo enviar la reacción');
+  }
+
+  // Pregunta por texto
+  const textInput = h('textarea', { class: 'input', rows: 2, maxlength: 500, placeholder: 'Escribí tu pregunta…' });
+  const sendBtn = h('button', { class: 'btn', type: 'submit' }, 'Enviar');
+  const form = h('form', { class: 'ask-form', onsubmit: async (e) => {
+    e.preventDefault();
+    const text = textInput.value.trim();
+    if (!text) return;
+    sendBtn.disabled = true;
+    const ok = await sendQuestion(text, 'text');
+    sendBtn.disabled = false;
+    if (ok) textInput.value = '';
+  } }, textInput, sendBtn);
+
+  async function sendQuestion(text, source) {
+    if (!room) return false;
+    const { error } = await supabase.from('questions').insert({ room_id: room.id, text: text.slice(0, 500), source });
+    if (error) { toast(`No se pudo enviar: ${error.message}`); return false; }
+    toast('¡Pregunta enviada!');
+    return true;
+  }
+
+  // Pregunta por voz (Web Speech API)
+  const voiceBlock = buildVoice();
+
+  // Subtítulos en vivo (los genera el host)
+  const caps = joinCaptions();
+
+  app.append(h('main', { class: 'join-wrap' },
+    h('header', { class: 'join-header' },
+      h('div', { class: 'brand small' }, 'Pulso'),
+      h('div', { class: 'pill' }, `Sala ${code}`),
+      h('div', { class: 'pill' }, h('span', { class: 'live-dot' }), countEl),
+    ),
+    caps.openButton,
+    reactionRow,
+    voiceBlock,
+    form,
+    h('h3', { class: 'section-title small' }, 'Preguntas de la sala'),
+    listEmpty,
+    list,
+  ), caps.view);
+
+  function buildVoice() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR || !window.isSecureContext) return null;
+
+    const live = h('p', { class: 'transcript muted' }, 'Mantené apretado y hablá. Al soltar, se envía.');
+    const btn = h('button', { class: 'ptt', type: 'button' }, h('span', { class: 'ptt-icon' }, '🎤'), h('span', { class: 'ptt-label' }, 'Mantené para hablar'));
+    const block = h('section', { class: 'voice' }, btn, live);
+
+    let rec = null, transcript = '', holding = false, starting = false;
+
+    function start(e) {
+      e.preventDefault();
+      if (holding || starting) return;
+      holding = true; transcript = '';
+      btn.classList.add('recording');
+      btn.querySelector('.ptt-label').textContent = 'Escuchando… soltá para enviar';
+      live.textContent = '…';
+      live.classList.remove('muted');
+      navigator.vibrate?.(20);
+      rec = new SR();
+      rec.lang = 'es-AR';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (ev) => {
+        transcript = Array.from(ev.results, (r) => r[0].transcript).join(' ').replace(/\s+/g, ' ').trim();
+        live.textContent = transcript || '…';
+      };
+      rec.onerror = (ev) => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          toast('Sin permiso de micrófono. Usá el campo de texto.');
+          block.remove();
+        } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+          toast(`Error de voz: ${ev.error}`);
+        }
+      };
+      rec.onend = async () => {
+        const text = transcript.trim();
+        reset();
+        if (text) {
+          live.textContent = `“${text}”`;
+          await sendQuestion(text, 'voice');
+        } else {
+          live.textContent = 'No te escuché. Probá de nuevo.';
+        }
+      };
+      starting = true;
+      try { rec.start(); } catch { /* ya iniciado */ }
+      starting = false;
+    }
+
+    function stop() {
+      if (!holding) return;
+      holding = false;
+      btn.querySelector('.ptt-label').textContent = 'Enviando…';
+      // Pequeño margen para que entre la última palabra.
+      setTimeout(() => { try { rec?.stop(); } catch {} }, 250);
+    }
+
+    function reset() {
+      holding = false;
+      btn.classList.remove('recording');
+      btn.querySelector('.ptt-label').textContent = 'Mantené para hablar';
+      live.classList.add('muted');
+    }
+
+    btn.addEventListener('pointerdown', (e) => { btn.setPointerCapture?.(e.pointerId); start(e); });
+    btn.addEventListener('pointerup', stop);
+    btn.addEventListener('pointercancel', stop);
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    btn.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) start(e); });
+    btn.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') stop(); });
+    return block;
+  }
+
+  // Lista de preguntas + votos
+  const items = new Map();
+  function renderList() {
+    const sorted = sortQuestions(questions.values());
+    listEmpty.hidden = sorted.length > 0;
+    sorted.forEach((q) => {
+      let li = items.get(q.id);
+      if (!li) {
+        const voteBtn = h('button', { class: 'vote-btn', onclick: () => vote(q.id) });
+        li = h('li', { class: 'q-item enter' }, h('p', { class: 'q-item-text' }), voteBtn);
+        li._vote = voteBtn;
+        items.set(q.id, li);
+      }
+      li.firstChild.replaceChildren(q.source === 'voice' ? '🎤 ' : '', q.text);
+      li._vote.replaceChildren('👍 ', h('strong', {}, String(q.votes)));
+      li._vote.disabled = voted.has(q.id);
+      li._vote.classList.toggle('voted', voted.has(q.id));
+      li.classList.toggle('is-highlighted', q.highlighted);
+      list.append(li);
+    });
+  }
+
+  async function vote(id) {
+    if (voted.has(id)) return;
+    voted.add(id); saveVotes();
+    const q = questions.get(id);
+    q.votes += 1; renderList(); // optimista
+    navigator.vibrate?.(10);
+    const { data, error } = await supabase.rpc('vote_question', { qid: id });
+    if (error) {
+      voted.delete(id); saveVotes(); q.votes -= 1; renderList();
+      toast('No se pudo votar');
+    } else if (typeof data === 'number') { q.votes = data; renderList(); }
+  }
+
+  (async () => {
+    try { room = await getRoom(code); } catch (e) { return errorView('No pudimos conectar con la base.', e.message); }
+    if (!alive) return;
+    if (!room) return errorView(`No existe la sala ${code}.`, 'Revisá el código en la pantalla.');
+
+    channel = roomChannel(room, {
+      presenceKey: deviceId,
+      onPresence: (n) => { countEl.textContent = `${n} en la sala`; },
+      onQuestion: (q) => { questions.set(q.id, q); renderList(); },
+      onBroadcast: caps.handlers,
+    });
+    channel.subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        await channel.track({ role: 'audience', at: Date.now() });
+        channel.send({ type: 'broadcast', event: 'caption_sync_request', payload: {} });
+        const data = await loadQuestions(room.id).catch(() => []);
+        data.forEach((q) => questions.set(q.id, q));
+        renderList();
+      }
+    });
+  })();
+
+  return () => { alive = false; channel && supabase.removeChannel(channel); };
+}
+
+// ───────────────────────── router ─────────────────────────
+function route() {
+  if (!supabase) {
+    document.body.className = 'theme-dark';
+    return mount(() => errorView('Falta configurar Supabase.', 'Completá SUPABASE_URL y SUPABASE_ANON_KEY en public/config.js y corré supabase/schema.sql.'));
+  }
+  const path = location.pathname.replace(/\/+$/, '') || '/';
+  let m;
+  if ((m = path.match(/^\/host\/([A-Za-z]{4})$/))) {
+    const code = m[1].toUpperCase();
+    return mount(() => HostView(code));
+  }
+  if ((m = path.match(/^\/join\/([A-Za-z]{4})$/))) {
+    const code = m[1].toUpperCase();
+    return mount(() => JoinView(code));
+  }
+  if (path !== '/') history.replaceState({}, '', '/');
+  mount(HomeView);
+}
+
+window.addEventListener('popstate', route);
+route();

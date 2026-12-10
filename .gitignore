@@ -1,0 +1,5 @@
+# Certificado autofirmado local (incluye la clave privada)
+.cert/
+.DS_Store
+__pycache__/
+.env
