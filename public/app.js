@@ -75,15 +75,18 @@ async function getRoom(code) {
 }
 
 // Canal compartido por host y público: presence + cambios de la base.
+const RT = { events: 0 }; // eventos Realtime recibidos (para el panel del host)
+
 function roomChannel(room, { presenceKey, onQuestion, onReaction, onPresence, onBroadcast = {} }) {
   const ch = supabase.channel(`room:${room.code}`, { config: { presence: { key: presenceKey }, broadcast: { self: false } } });
 
   // Subtítulos y otros mensajes efímeros: viajan por broadcast, no tocan la base.
   for (const [event, fn] of Object.entries(onBroadcast)) {
-    ch.on('broadcast', { event }, ({ payload }) => fn(payload));
+    ch.on('broadcast', { event }, ({ payload }) => { RT.events++; fn(payload); });
   }
 
   ch.on('presence', { event: 'sync' }, () => {
+    RT.events++;
     const state = ch.presenceState();
     const audience = Object.values(state).filter((metas) => metas.some((m) => m.role === 'audience')).length;
     onPresence?.(audience);
@@ -91,11 +94,11 @@ function roomChannel(room, { presenceKey, onQuestion, onReaction, onPresence, on
 
   if (onQuestion) {
     ch.on('postgres_changes', { event: '*', schema: 'public', table: 'questions', filter: `room_id=eq.${room.id}` },
-      (p) => p.new?.id && onQuestion(p.new, p.eventType));
+      (p) => { RT.events++; p.new?.id && onQuestion(p.new, p.eventType); });
   }
   if (onReaction) {
     ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reactions', filter: `room_id=eq.${room.id}` },
-      (p) => onReaction(p.new));
+      (p) => { RT.events++; onReaction(p.new); });
   }
   return ch;
 }
@@ -186,6 +189,9 @@ function HostView(code) {
   const closeBtn = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => openClosing() }, '🏁 Cerrar charla');
   const interp = interpreterBox();
   const lights = lightsControl((event, payload) => channel?.send({ type: 'broadcast', event, payload }));
+  const stats = realtimeStats(code);
+  const shake = shakeControl((event, payload) => channel?.send({ type: 'broadcast', event, payload }), () => Number(countEl.textContent) || 1);
+  const combo = comboMeter();
   const feed = h('ol', { class: 'feed' });
   const emptyEl = h('p', { class: 'feed-empty muted' }, 'Todavía no hay preguntas. ¡Escaneá el QR y mandá la primera!');
   const qrCanvas = h('canvas', { class: 'qr' });
@@ -205,7 +211,9 @@ function HostView(code) {
         captions.button,
         interp.button,
         lights.button,
+        shake.button,
         closeBtn,
+        stats.el,
       ),
       h('section', { class: 'host-main' },
         h('h2', { class: 'section-title' }, 'Preguntas'),
@@ -218,6 +226,8 @@ function HostView(code) {
     captions.bar,
     interp.box,
     lights.panel,
+    shake.panel,
+    combo.el,
     closing,
   );
 
@@ -330,9 +340,9 @@ function HostView(code) {
       presenceKey: `host-${deviceId}`,
       onPresence: (n) => { countEl.textContent = n; peak = Math.max(peak, n); },
       onQuestion: (q) => { questions.set(q.id, q); render(); },
-      onReaction: (r) => burst(r.emoji),
+      onReaction: (r) => { burst(r.emoji); combo.hit(r.emoji, burst); },
       // Un celu que recién entra pide el estado: le mandamos si están activos y las últimas líneas.
-      onBroadcast: { caption_sync_request: () => { captions.sendSnapshot(); lights.resend(); } },
+      onBroadcast: { caption_sync_request: () => { captions.sendSnapshot(); lights.resend(); shake.resend(); }, shake: (p) => shake.add(p) },
     });
     channel.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
@@ -347,7 +357,179 @@ function HostView(code) {
     });
   })();
 
-  return () => { alive = false; captions.stop(); interp.stop(); lights.stop(); channel && supabase.removeChannel(channel); };
+  return () => { alive = false; captions.stop(); interp.stop(); lights.stop(); stats.stop(); shake.stop(); combo.stop(); channel && supabase.removeChannel(channel); };
+}
+
+// ───────────────────────── panel Supabase Realtime (host) ─────────────────────────
+// Latencia real: un canal propio con broadcast self:true; medimos ida y vuelta por el servidor de Realtime.
+function realtimeStats(code) {
+  const lat = h('strong', {}, '— ms');
+  const ev = h('strong', {}, '0');
+  const rate = h('strong', {}, '0/s');
+  const el = h('div', { class: 'rt-stats', title: 'Medido en vivo contra Supabase Realtime' },
+    h('div', { class: 'rt-head' }, h('span', { class: 'supa-dot' }), 'Supabase Realtime'),
+    h('div', { class: 'rt-row' }, h('span', {}, 'latencia'), lat),
+    h('div', { class: 'rt-row' }, h('span', {}, 'eventos'), ev),
+    h('div', { class: 'rt-row' }, h('span', {}, 'ritmo'), rate),
+    h('div', { class: 'rt-foot' }, 'Hecho con ', h('b', {}, 'Supabase'), ' · Postgres · Realtime · Auth · Storage'),
+  );
+  const ping = supabase.channel(`ping:${code}:${deviceId}`, { config: { broadcast: { self: true } } });
+  const samples = [];
+  ping.on('broadcast', { event: 'ping' }, ({ payload }) => {
+    samples.push(Date.now() - payload.t); if (samples.length > 5) samples.shift();
+    const sorted = [...samples].sort((a, b) => a - b);
+    lat.textContent = `${sorted[Math.floor(sorted.length / 2)]} ms`;
+  });
+  ping.subscribe();
+  let last = RT.events, lastT = Date.now();
+  const iv = setInterval(() => {
+    ping.send({ type: 'broadcast', event: 'ping', payload: { t: Date.now() } });
+    const now = Date.now();
+    rate.textContent = `${Math.round(((RT.events - last) * 1000) / (now - lastT))}/s`;
+    last = RT.events; lastT = now;
+    ev.textContent = RT.events.toLocaleString('es-AR');
+  }, 2000);
+  return { el, stop: () => { clearInterval(iv); supabase.removeChannel(ping); } };
+}
+
+// ───────────────────────── combos de reacciones (host) ─────────────────────────
+function comboMeter() {
+  const WINDOW = 4000;
+  let times = [], hideT = 0, fire = false;
+  const num = h('div', { class: 'combo-num' });
+  const tag = h('div', { class: 'combo-tag' });
+  const el = h('div', { class: 'combo hidden', 'aria-hidden': 'true' }, num, tag);
+  function hit(emoji, burst) {
+    const now = Date.now();
+    times = times.filter((t) => now - t < WINDOW); times.push(now);
+    const n = times.length;
+    if (n < 5) return;
+    num.textContent = `COMBO x${n}`;
+    tag.textContent = n >= 40 ? '🔥 MODO FUEGO 🔥' : n >= 20 ? '¡LA SALA ESTÁ PRENDIDA!' : n >= 10 ? '¡SIGAN, SIGAN!' : emoji;
+    el.classList.remove('hidden');
+    el.style.setProperty('--scale', String(Math.min(1.6, 0.9 + n / 50)));
+    el.animate([{ transform: 'translate(-50%,-50%) scale(calc(var(--scale) * 1.25)) rotate(-4deg)' }, { transform: 'translate(-50%,-50%) scale(var(--scale)) rotate(0)' }], { duration: 180 });
+    if (n >= 40 && !fire) { fire = true; document.body.classList.add('fire-mode'); for (let i = 0; i < 25; i++) setTimeout(() => burst('🔥'), i * 40); }
+    if ([10, 20, 30].includes(n)) for (let i = 0; i < 12; i++) setTimeout(() => burst(['🎉', '✨', emoji][i % 3]), i * 50);
+    clearTimeout(hideT);
+    hideT = setTimeout(() => { el.classList.add('hidden'); times = []; fire = false; document.body.classList.remove('fire-mode'); }, WINDOW);
+  }
+  return { el, hit, stop: () => { clearTimeout(hideT); document.body.classList.remove('fire-mode'); } };
+}
+
+// ───────────────────────── ¡Agitá el celu! ─────────────────────────
+// El host lanza un desafío de 15 s; cada celu manda su "energía" (sensor de movimiento, o toques
+// si no hay sensor) por broadcast cada ~600 ms y la pantalla grande llena un medidor gigante.
+const SHAKE_SECS = 15;
+const SHAKE_PER_PERSON = 160; // energía que aporta una persona agitando con ganas ~8 s
+
+function shakeControl(send, audience) {
+  let st = null, energy = 0, raf = 0, won = false, endT = 0;
+  const fill = h('div', { class: 'shake-fill' });
+  const pct = h('div', { class: 'shake-pct' }, '0%');
+  const timer = h('div', { class: 'shake-timer' });
+  const title = h('div', { class: 'shake-title' }, '📳 ¡AGITEN LOS CELUS!');
+  const panel = h('div', { class: 'shake-panel hidden' }, title, h('div', { class: 'shake-track' }, fill, pct), timer,
+    h('button', { class: 'btn btn-ghost btn-small', onclick: () => stop() }, 'Cerrar'));
+  const button = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => start() }, '📳 ¡Agitá el celu!');
+
+  function start() {
+    energy = 0; won = false;
+    st = { endsAt: Date.now() + SHAKE_SECS * 1000, goal: Math.max(1, audience()) * SHAKE_PER_PERSON };
+    title.textContent = '📳 ¡AGITEN LOS CELUS!';
+    panel.className = 'shake-panel';
+    send('shake_start', { endsAt: st.endsAt, sentAt: Date.now() });
+    cancelAnimationFrame(raf); loop();
+    clearTimeout(endT); endT = setTimeout(finish, SHAKE_SECS * 1000 + 800);
+  }
+  function loop() {
+    const k = Math.min(1, energy / st.goal);
+    fill.style.width = `${k * 100}%`;
+    pct.textContent = `${Math.round(k * 100)}%`;
+    timer.textContent = `${Math.max(0, Math.ceil((st.endsAt - Date.now()) / 1000))} s`;
+    if (k >= 1 && !won) { won = true; finish(); return; }
+    raf = requestAnimationFrame(loop);
+  }
+  function finish() {
+    if (!st) return;
+    cancelAnimationFrame(raf); clearTimeout(endT);
+    const k = Math.min(1, energy / st.goal);
+    title.textContent = k >= 1 ? '💥 ¡SALA DESATADA! 💥' : `¡Casi! ${Math.round(k * 100)}%`;
+    panel.classList.add(k >= 1 ? 'won' : 'lost');
+    send('shake_end', { won: k >= 1, pct: Math.round(k * 100) });
+    st = null;
+    endT = setTimeout(() => panel.classList.add('hidden'), 7000);
+  }
+  function stop() { if (st) finish(); panel.classList.add('hidden'); }
+  return {
+    button, panel, stop,
+    add: (p) => { if (st) energy += Math.min(60, Number(p.e) || 0); },
+    resend: () => { if (st) send('shake_start', { endsAt: st.endsAt, sentAt: Date.now() }); },
+  };
+}
+
+function joinShake(send) {
+  let endsAt = 0, offset = 0, acc = 0, total = 0, iv = 0, last = null, listening = false;
+  const big = h('div', { class: 'shake-big' }, '📳');
+  const msg = h('p', { class: 'shake-msg' }, '¡Agitá el celu!');
+  const sub = h('p', { class: 'shake-sub' }, 'O tocá la pantalla rápido');
+  const startBtn = h('button', { class: 'btn', onclick: (e) => { e.stopPropagation(); enable(); } }, '¡Dale!');
+  const view = h('div', { class: 'shake-view hidden', onpointerdown: () => bump(6) }, big, msg, sub, startBtn);
+
+  function bump(n) {
+    if (Date.now() + offset > endsAt) return;
+    acc += n; total += n;
+    big.style.transform = `scale(${1 + Math.min(0.5, acc / 80)}) rotate(${(Math.random() - 0.5) * 30}deg)`;
+  }
+  function onMotion(e) {
+    const a = e.accelerationIncludingGravity || e.acceleration;
+    if (!a) return;
+    if (last) {
+      const d = Math.abs(a.x - last.x) + Math.abs(a.y - last.y) + Math.abs(a.z - last.z);
+      if (d > 4) bump(Math.min(8, d / 4));
+    }
+    last = { x: a.x || 0, y: a.y || 0, z: a.z || 0 };
+  }
+  async function enable() {
+    startBtn.hidden = true;
+    try { if (typeof DeviceMotionEvent?.requestPermission === 'function') await DeviceMotionEvent.requestPermission(); } catch {}
+    if (!listening) { window.addEventListener('devicemotion', onMotion); listening = true; }
+  }
+  function tick() {
+    if (acc > 0) { send('shake', { e: Math.round(acc) }); acc = 0; }
+    const left = Math.ceil((endsAt - Date.now() - offset) / 1000);
+    if (left <= 0) { msg.textContent = '¡Tiempo!'; sub.textContent = 'Mirá la pantalla grande 👀'; clearInterval(iv); }
+    else msg.textContent = `¡Agitá! ${left} s`;
+    big.style.transform = '';
+  }
+  function cleanup() { clearInterval(iv); if (listening) window.removeEventListener('devicemotion', onMotion); listening = false; }
+  return {
+    view,
+    stop: cleanup,
+    handlers: {
+      shake_start: (p) => {
+        offset = (p.sentAt || Date.now()) - Date.now();
+        if (endsAt === p.endsAt) return;
+        endsAt = p.endsAt; total = 0; acc = 0;
+        view.className = 'shake-view';
+        sub.textContent = 'O tocá la pantalla rápido';
+        startBtn.hidden = typeof DeviceMotionEvent?.requestPermission !== 'function' && listening;
+        if (typeof DeviceMotionEvent?.requestPermission !== 'function') enable();
+        navigator.vibrate?.([80, 40, 80]);
+        clearInterval(iv); iv = setInterval(tick, 600);
+      },
+      shake_end: (p) => {
+        clearInterval(iv);
+        view.className = `shake-view ${p.won ? 'won' : 'lost'}`;
+        big.textContent = p.won ? '💥' : '😅';
+        msg.textContent = p.won ? '¡SALA DESATADA!' : `¡Casi! ${p.pct}%`;
+        sub.textContent = 'Tocá para cerrar';
+        startBtn.hidden = true;
+        if (p.won) navigator.vibrate?.([200, 60, 200]);
+        view.onpointerdown = () => { view.classList.add('hidden'); big.textContent = '📳'; view.onpointerdown = () => bump(6); };
+      },
+    },
+  };
 }
 
 // ───────────────────────── intérprete LSA (host) ─────────────────────────
@@ -805,6 +987,7 @@ function JoinView(code) {
   const caps = joinCaptions();
   const closingView = h('div', { class: 'closing hidden' });
   const lightsView = joinLights();
+  const shakeView = joinShake((event, payload) => channel?.send({ type: 'broadcast', event, payload }));
 
   app.append(h('main', { class: 'join-wrap' },
     h('header', { class: 'join-header' },
@@ -819,7 +1002,7 @@ function JoinView(code) {
     h('h3', { class: 'section-title small' }, 'Preguntas de la sala'),
     listEmpty,
     list,
-  ), caps.view, closingView, lightsView.view);
+  ), caps.view, closingView, lightsView.view, shakeView.view);
 
   function buildVoice() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -958,6 +1141,7 @@ function JoinView(code) {
       onBroadcast: {
         ...caps.handlers,
         ...lightsView.handlers,
+        ...shakeView.handlers,
         closing: (summary) => {
           renderClosing(closingView, code, summary, () => closingView.classList.add('hidden'), { compact: true });
           closingView.classList.remove('hidden');
@@ -975,7 +1159,7 @@ function JoinView(code) {
     });
   })();
 
-  return () => { alive = false; channel && supabase.removeChannel(channel); };
+  return () => { alive = false; shakeView.stop(); channel && supabase.removeChannel(channel); };
 }
 
 // ───────────────────────── router ─────────────────────────
