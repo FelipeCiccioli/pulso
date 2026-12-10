@@ -98,3 +98,13 @@ En la pantalla grande, **🏁 Cerrar charla** muestra el resumen: pico de conect
 - En `questions` solo se puede **actualizar** `highlighted`. El contador `votes` lo mantiene la base con un trigger.
 - **Votos con Supabase Auth anónimo:** cada celu recibe un usuario anónimo sin login visible. La tabla `votes` tiene clave primaria `(question_id, user_id)` y RLS `user_id = auth.uid()`: la base rechaza el segundo voto aunque borres el `localStorage`.
 - `vote_question(qid)` inserta el voto y devuelve el total; un voto repetido devuelve `already_voted`.
+
+## Próximos pasos: 🤖 agente moderador
+
+Un agente que modera la sala en vivo, corriendo en una **Supabase Edge Function** (la API key del modelo como secreto de la función, nunca en el cliente):
+
+- **Junta preguntas repetidas**: embeddings con `gte-small` (incluido en Edge Functions) + **pgvector**; si dos preguntas dicen lo mismo, se fusionan y se suman los votos.
+- **Le sopla al presentador** qué responder primero, combinando votos, el tema de la charla (los subtítulos) y las reacciones de la sala.
+- **Resumen inteligente al cierre**: temas principales, preguntas sin responder y ánimo de la sala, guardado en Storage para cada asistente.
+- **Lectura fácil**: reescribe los subtítulos en lenguaje simple para personas con discapacidad intelectual o que están aprendiendo español.
+- **Avatar de LSA**: diseñado junto a intérpretes y a la Confederación Argentina de Sordos (CAS), no traducción palabra por palabra.
