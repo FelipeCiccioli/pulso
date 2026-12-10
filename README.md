@@ -46,6 +46,17 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 - Chrome corta el reconocimiento cada tanto; Pulso lo reinicia solo.
 - Usá un micrófono decente cerca del presentador: la calidad depende mucho de eso.
 
+## Accesibilidad: intérprete de LSA
+
+- En la pantalla grande, **🤟 Intérprete LSA** (o la tecla **I**) abre una cámara y muestra al intérprete de lengua de señas argentina en un recuadro fijo, por encima de los subtítulos y de las preguntas destacadas.
+- Si hay más de una cámara (por ejemplo, una webcam externa apuntando al intérprete), se elige desde el recuadro. El botón ⤢ cambia el tamaño.
+- La imagen no se recorta (`object-fit: contain`) para que siempre se vean las manos y la cara.
+- Subtítulos + intérprete cubren a personas sordas que leen y a las que usan LSA.
+
+### Próximo paso: avatar de LSA
+
+Un avatar que traduzca a LSA **no** es pasar texto palabra por palabra: la LSA tiene gramática propia y no hay hoy un avatar de LSA listo para integrar (los que existen son de Libras o ASL). Lo encararíamos junto a intérpretes y a la Confederación Argentina de Sordos (CAS), y mientras tanto Pulso prioriza intérpretes humanos.
+
 ## Cierre de la charla
 
 En la pantalla grande, **🏁 Cerrar charla** muestra el resumen: pico de conectados, preguntas (y cuántas por voz), votos, reacciones por emoji y las 3 preguntas más votadas. Los celus reciben el mismo resumen por Realtime broadcast con un "¡Gracias por participar!".

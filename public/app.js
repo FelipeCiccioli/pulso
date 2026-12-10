@@ -184,6 +184,7 @@ function HostView(code) {
   const countEl = h('span', { class: 'count-num' }, '0');
   const closing = h('div', { class: 'closing hidden' });
   const closeBtn = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => openClosing() }, '🏁 Cerrar charla');
+  const interp = interpreterBox();
   const feed = h('ol', { class: 'feed' });
   const emptyEl = h('p', { class: 'feed-empty muted' }, 'Todavía no hay preguntas. ¡Escaneá el QR y mandá la primera!');
   const qrCanvas = h('canvas', { class: 'qr' });
@@ -201,6 +202,7 @@ function HostView(code) {
         joinUrlEl,
         h('div', { class: 'count' }, h('span', { class: 'live-dot' }), countEl, h('span', { class: 'count-label' }, ' conectados')),
         captions.button,
+        interp.button,
         closeBtn,
       ),
       h('section', { class: 'host-main' },
@@ -212,6 +214,7 @@ function HostView(code) {
     reactionLayer,
     spotlight,
     captions.bar,
+    interp.box,
     closing,
   );
 
@@ -341,7 +344,64 @@ function HostView(code) {
     });
   })();
 
-  return () => { alive = false; captions.stop(); channel && supabase.removeChannel(channel); };
+  return () => { alive = false; captions.stop(); interp.stop(); channel && supabase.removeChannel(channel); };
+}
+
+// ───────────────────────── intérprete LSA (host) ─────────────────────────
+// Recuadro fijo con la cámara del intérprete de lengua de señas, siempre visible
+// (por encima de subtítulos y del destacado). Tecla I para mostrar/ocultar.
+function interpreterBox() {
+  const SIZES = ['s', 'm', 'l'];
+  let sizeIdx = 1, stream = null;
+  const video = h('video', { class: 'interp-video', autoplay: true, muted: true, playsinline: true });
+  const select = h('select', { class: 'interp-select', 'aria-label': 'Cámara', onchange: () => start(select.value) });
+  const sizeBtn = h('button', { class: 'interp-ctl', title: 'Tamaño', onclick: () => { sizeIdx = (sizeIdx + 1) % SIZES.length; paint(); } }, '⤢');
+  const closeBtn = h('button', { class: 'interp-ctl', title: 'Cerrar', onclick: () => stop() }, '✕');
+  const box = h('div', { class: 'interp hidden', role: 'region', 'aria-label': 'Intérprete de lengua de señas' },
+    h('div', { class: 'interp-bar' }, h('span', { class: 'interp-label' }, '🤟 Intérprete LSA'), select, sizeBtn, closeBtn),
+    video);
+  const button = h('button', { class: 'btn btn-ghost cap-toggle', onclick: () => (stream ? stop() : start()) });
+
+  function paint() {
+    button.textContent = stream ? '🤟 Ocultar intérprete (I)' : '🤟 Intérprete LSA (I)';
+    button.classList.toggle('is-on', !!stream);
+    box.classList.toggle('hidden', !stream);
+    box.dataset.size = SIZES[sizeIdx];
+  }
+
+  async function start(deviceId) {
+    if (!navigator.mediaDevices?.getUserMedia) return toast('Este navegador no permite usar la cámara.');
+    try {
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1280 } } : { width: { ideal: 1280 } },
+        audio: false,
+      });
+      video.srcObject = stream;
+      // Con permiso ya dado, los nombres de las cámaras están disponibles: listamos para elegir una externa.
+      const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+      const current = stream.getVideoTracks()[0]?.getSettings().deviceId;
+      select.replaceChildren(...cams.map((c, i) => h('option', { value: c.deviceId, selected: c.deviceId === current }, c.label || `Cámara ${i + 1}`)));
+      select.hidden = cams.length < 2;
+    } catch (e) {
+      stream = null;
+      toast(e.name === 'NotAllowedError' ? 'Sin permiso para usar la cámara.' : `No se pudo abrir la cámara: ${e.message}`);
+    }
+    paint();
+  }
+
+  function stop() {
+    stream?.getTracks().forEach((t) => t.stop());
+    stream = null; video.srcObject = null;
+    paint();
+  }
+
+  const onKey = (e) => {
+    if (e.key.toLowerCase() === 'i' && !e.metaKey && !e.ctrlKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) stream ? stop() : start();
+  };
+  window.addEventListener('keydown', onKey);
+  paint();
+  return { button, box, stop: () => { window.removeEventListener('keydown', onKey); stop(); } };
 }
 
 // ───────────────────────── cierre de la charla ─────────────────────────

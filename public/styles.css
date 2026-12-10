@@ -233,3 +233,22 @@ body:has(.home) { background: radial-gradient(70vw 50vh at 85% 0%, rgba(255,77,1
 .closing-card.compact .stat strong { font-size: 2.2rem; }
 .closing-card.compact .top-q { grid-template-columns: 2rem 1fr auto; padding: .8rem; gap: .6rem; }
 .closing-card.compact .top-medal { font-size: 1.5rem; }
+
+/* ───────── intérprete LSA ───────── */
+.interp {
+  position: fixed; right: 2vw; bottom: 3vh; z-index: 85; width: 26vw; min-width: 260px;
+  background: #000; border: 2px solid var(--accent-2); border-radius: 18px; overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0,0,0,.6);
+}
+.interp[data-size="s"] { width: 18vw; }
+.interp[data-size="l"] { width: 38vw; }
+.interp-bar { display: flex; align-items: center; gap: .4rem; padding: .35rem .5rem .35rem .8rem; background: rgba(20,20,30,.95); font-size: .95rem; }
+.interp-label { font-weight: 700; margin-right: auto; white-space: nowrap; }
+.interp-select { max-width: 45%; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; font: inherit; font-size: .8rem; padding: .2rem; }
+.interp-ctl { appearance: none; border: 1px solid var(--border); background: var(--surface-2); border-radius: 8px; width: 2rem; height: 2rem; cursor: pointer; }
+.interp-video { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #000; }  /* contain: nunca recortar las manos */
+/* Con intérprete visible: los subtítulos se corren a la izquierda y el feed deja aire abajo. */
+body:has(.interp:not(.hidden)) .caption-bar { left: 2vw; transform: none; width: calc(96vw - 26vw - 2vw); }
+body:has(.interp[data-size="l"]:not(.hidden)) .caption-bar { width: calc(96vw - 38vw - 2vw); }
+body:has(.interp[data-size="s"]:not(.hidden)) .caption-bar { width: calc(96vw - 18vw - 2vw); }
+body:has(.interp:not(.hidden)) .host-main { padding-bottom: 45vh; }
