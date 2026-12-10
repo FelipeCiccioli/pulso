@@ -119,15 +119,43 @@ function HomeView() {
     btn.disabled = false; btn.textContent = 'Crear sala';
   }
 
-  app.append(h('main', { class: 'center-screen' },
-    h('h1', { class: 'logo' }, 'Pulso'),
-    h('p', { class: 'muted big' }, 'Tu charla, en vivo. El público participa desde el celu.'),
-    btn,
-    h('form', { class: 'join-form', onsubmit: (e) => {
-      e.preventDefault();
-      const c = joinInput.value.trim().toUpperCase();
-      if (/^[A-Z]{4}$/.test(c)) navigate(`/join/${c}`); else toast('El código tiene 4 letras');
-    } }, joinInput, h('button', { class: 'btn btn-ghost' }, 'Entrar')),
+  const FEATURES = [
+    ['❓', 'Preguntas en vivo', 'Llegan al instante a la pantalla grande, ordenadas por votos.'],
+    ['🎤', 'Preguntá hablando', 'Mantené apretado, hablá y se transcribe sola (es-AR).'],
+    ['🔥', 'Reacciones', 'Cada toque sube flotando por la pantalla del presentador.'],
+    ['💬', 'Subtítulos en vivo', 'Lo que dice el presentador, en el celu y en pantalla. Accesible para personas sordas e hipoacúsicas.'],
+    ['⭐', 'Destacar', 'El presentador elige una pregunta y la muestra en grande.'],
+    ['👥', 'Quién está', 'Contador de conectados en tiempo real.'],
+  ];
+
+  app.append(h('main', { class: 'home' },
+    h('section', { class: 'hero' },
+      h('h1', { class: 'logo' }, 'Pulso'),
+      h('p', { class: 'hero-title' }, 'Tu charla, en vivo.'),
+      h('p', { class: 'hero-sub muted' }, 'El público participa desde el celu —sin apps, sin login— y todo aparece al instante en la pantalla grande.'),
+      h('div', { class: 'hero-cta' },
+        btn,
+        h('form', { class: 'join-form', onsubmit: (e) => {
+          e.preventDefault();
+          const c = joinInput.value.trim().toUpperCase();
+          if (/^[A-Z]{4}$/.test(c)) navigate(`/join/${c}`); else toast('El código tiene 4 letras');
+        } }, joinInput, h('button', { class: 'btn btn-ghost' }, 'Entrar')),
+      ),
+      h('p', { class: 'hero-hint muted small' }, 'Creá una sala en la compu, escaneá el QR con el celu y probalo.'),
+    ),
+    h('section', { class: 'features' }, FEATURES.map(([icon, title, text]) =>
+      h('article', { class: 'feature' },
+        h('div', { class: 'feature-icon' }, icon),
+        h('h3', {}, title),
+        h('p', { class: 'muted' }, text)))),
+    h('section', { class: 'steps' },
+      h('div', { class: 'step' }, h('span', { class: 'step-n' }, '1'), 'Creá una sala'),
+      h('div', { class: 'step' }, h('span', { class: 'step-n' }, '2'), 'Mostrá el QR'),
+      h('div', { class: 'step' }, h('span', { class: 'step-n' }, '3'), 'El público participa'),
+    ),
+    h('footer', { class: 'home-footer muted small' },
+      'Hecho con Supabase: Postgres + RLS, Realtime, Presence y Broadcast · ',
+      h('a', { href: 'https://github.com/FelipeCiccioli/pulso', target: '_blank', rel: 'noopener' }, 'Código en GitHub')),
   ));
 }
 
