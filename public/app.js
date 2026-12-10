@@ -248,6 +248,16 @@ function HostView(code) {
     renderClosing(closing, code, summary, () => closing.classList.add('hidden'));
     closing.classList.remove('hidden');
     channel?.send({ type: 'broadcast', event: 'closing', payload: summary });
+    // Imagen del resumen en Supabase Storage: la pantalla grande muestra un QR y los celus un botón.
+    try {
+      const blob = await summaryImage(code, summary);
+      const path = `${code}/${Date.now()}.png`;
+      const { error } = await supabase.storage.from('summaries').upload(path, blob, { contentType: 'image/png' });
+      if (error) throw error;
+      const url = supabase.storage.from('summaries').getPublicUrl(path).data.publicUrl;
+      showShare(closing, url, false);
+      channel?.send({ type: 'broadcast', event: 'closing_image', payload: { url } });
+    } catch (e) { console.warn('resumen a Storage', e); }
   }
 
   // QR: si el host abrió en localhost, apuntamos a la IP de la red local para que el celu llegue.
@@ -726,6 +736,64 @@ function countUp(el, to, ms = 1200) {
   requestAnimationFrame(step);
 }
 
+function showShare(root, url, compact) {
+  const slot = root.querySelector('.closing-share');
+  if (!slot) return;
+  if (compact) {
+    slot.replaceChildren(h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener', download: 'pulso-resumen.png' }, '📸 Guardar el resumen'));
+  } else {
+    const c = h('canvas', { class: 'share-qr' });
+    QRCode.toCanvas(c, url, { width: 170, margin: 1 }).catch(() => {});
+    slot.replaceChildren(c, h('div', { class: 'share-copy' }, h('strong', {}, '📸 Llevate el resumen'), h('span', { class: 'muted' }, 'Guardado en Supabase Storage')));
+  }
+}
+
+async function summaryImage(code, s) {
+  const W = 1080, H = 1350, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(W / 2, 0, 50, W / 2, 0, 1200);
+  g.addColorStop(0, '#2a1030'); g.addColorStop(1, '#0b0b12');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const font = (w, px) => `${w} ${px}px system-ui, -apple-system, Segoe UI, sans-serif`;
+  x.textAlign = 'center';
+  x.fillStyle = '#ffb347'; x.font = font(700, 34); x.fillText(`PULSO · SALA ${code}`, W / 2, 110);
+  const tg = x.createLinearGradient(200, 0, 880, 0); tg.addColorStop(0, '#ff4d6d'); tg.addColorStop(1, '#ffb347');
+  x.fillStyle = tg; x.font = font(900, 120); x.fillText('¡Gracias!', W / 2, 250);
+  const total = Object.values(s.reactions).reduce((a, b) => a + b, 0);
+  const stats = [[s.peak, 'conectados'], [s.questions, 'preguntas'], [s.votes, 'votos'], [total, 'reacciones']];
+  stats.forEach(([n, l], i) => {
+    const bx = 60 + i * 245, by = 310;
+    x.fillStyle = '#161622'; x.beginPath(); x.roundRect(bx, by, 225, 170, 24); x.fill();
+    x.fillStyle = '#f4f4f8'; x.font = font(900, 72); x.fillText(String(n), bx + 112, by + 95);
+    x.fillStyle = '#9a9ab0'; x.font = font(500, 28); x.fillText(l, bx + 112, by + 140);
+  });
+  x.font = font(400, 64); x.fillStyle = '#f4f4f8';
+  x.fillText(Object.entries(s.reactions).map(([e, n]) => `${e} ${n}`).join('   '), W / 2, 600);
+  x.textAlign = 'left';
+  x.fillStyle = '#9a9ab0'; x.font = font(700, 30); x.fillText('LAS MÁS VOTADAS', 60, 700);
+  const medals = ['🥇', '🥈', '🥉'];
+  let y = 740;
+  s.top.forEach((q, i) => {
+    x.fillStyle = '#161622'; x.beginPath(); x.roundRect(60, y, 960, 150, 24); x.fill();
+    x.font = font(400, 56); x.fillText(medals[i], 85, y + 95);
+    x.fillStyle = '#f4f4f8'; x.font = font(600, 34);
+    const words = ((q.source === 'voice' ? '🎤 ' : '') + q.text).split(' ');
+    let line = '', ly = y + 62, lines = 0;
+    for (const w of words) {
+      if (x.measureText(line + w).width > 700 && line) { x.fillText(line, 175, ly); line = ''; ly += 44; if (++lines === 2) break; }
+      line += w + ' ';
+    }
+    if (lines < 2) x.fillText(line.trim(), 175, ly);
+    x.fillStyle = '#ffb347'; x.font = font(800, 34); x.textAlign = 'right'; x.fillText(`${q.votes} 👍`, 995, y + 92); x.textAlign = 'left';
+    x.fillStyle = '#9a9ab0';
+    y += 170;
+  });
+  x.textAlign = 'center'; x.fillStyle = '#3ECF8E'; x.font = font(700, 30);
+  x.fillText('Hecho con Pulso + Supabase', W / 2, H - 60);
+  return new Promise((r) => c.toBlob(r, 'image/png'));
+}
+
 function renderClosing(root, code, s, onBack, { compact = false } = {}) {
   const totalReactions = Object.values(s.reactions).reduce((a, b) => a + b, 0);
   const stat = (n, label) => {
@@ -745,6 +813,7 @@ function renderClosing(root, code, s, onBack, { compact = false } = {}) {
       stat(s.votes, 'votos 👍'),
       stat(totalReactions, 'reacciones'),
     ),
+    h('div', { class: 'closing-share' }),
     h('div', { class: 'reaction-bars' }, Object.entries(s.reactions).map(([e, n]) =>
       h('div', { class: 'rbar' }, h('span', { class: 'rbar-emoji' }, e),
         h('div', { class: 'rbar-track' }, h('div', { class: 'rbar-fill', style: `width:${(n / maxR) * 100}%` })),
@@ -756,7 +825,7 @@ function renderClosing(root, code, s, onBack, { compact = false } = {}) {
         h('p', {}, q.source === 'voice' ? '🎤 ' : '', q.text),
         h('span', { class: 'top-votes' }, `${q.votes} 👍`)))) : null,
     h('button', { class: 'btn btn-ghost', onclick: onBack }, compact ? 'Cerrar' : 'Volver a la sala'),
-    compact ? null : h('p', { class: 'muted small closing-foot' }, 'Hecho con Pulso + Supabase Realtime'),
+    compact ? null : h('p', { class: 'muted small closing-foot' }, 'Hecho con Pulso + Supabase Realtime · Storage'),
   ));
 }
 
@@ -1146,6 +1215,7 @@ function JoinView(code) {
           renderClosing(closingView, code, summary, () => closingView.classList.add('hidden'), { compact: true });
           closingView.classList.remove('hidden');
         },
+        closing_image: ({ url }) => { if (/^https:\/\/[a-z0-9]+\.supabase\.co\//.test(url)) showShare(closingView, url, true); },
       },
     });
     channel.subscribe(async (status) => {

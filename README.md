@@ -65,9 +65,18 @@ Inspirado en CrowdScreen / Live Light: en la pantalla grande, **💡 Show de luc
 - Pantalla completa y Wake Lock para que la pantalla no se apague.
 - **Sin estrobo**: ningún efecto cambia más de 2 veces por segundo, por personas fotosensibles.
 
+## 📳 ¡Agitá el celu! y combos
+
+- **📳 ¡Agitá el celu!**: un desafío de 15 s. Los celus mandan su "energía" (sensor de movimiento, o toques si no hay sensor) por Realtime broadcast y la pantalla grande llena un medidor gigante hasta **¡SALA DESATADA!**. La meta escala con la cantidad de conectados.
+- **Combos**: 5 o más reacciones en 4 s muestran `COMBO xN`; con 40 se activa el **MODO FUEGO**.
+
+## ⚡ Panel de Supabase Realtime
+
+La pantalla grande muestra la latencia real de Realtime (un canal propio que mide la ida y vuelta por el servidor), los eventos recibidos y el ritmo por segundo.
+
 ## Cierre de la charla
 
-En la pantalla grande, **🏁 Cerrar charla** muestra el resumen: pico de conectados, preguntas (y cuántas por voz), votos, reacciones por emoji y las 3 preguntas más votadas. Los celus reciben el mismo resumen por Realtime broadcast con un "¡Gracias por participar!".
+En la pantalla grande, **🏁 Cerrar charla** muestra el resumen: pico de conectados, preguntas (y cuántas por voz), votos, reacciones por emoji y las 3 preguntas más votadas. Los celus reciben el mismo resumen por Realtime broadcast con un "¡Gracias por participar!". Además se genera una imagen del resumen, se sube a **Supabase Storage** (bucket `summaries`, migración `supabase/003_storage.sql`) y cada persona se la lleva con un QR en la pantalla o un botón en el celu.
 
 ## Seguridad (RLS)
 

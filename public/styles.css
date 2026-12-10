@@ -305,3 +305,7 @@ body.fire-mode { box-shadow: inset 0 0 160px rgba(255,90,40,.55); }
 .shake-msg { margin: 0; font-size: 2.2rem; font-weight: 900; }
 .shake-sub { margin: 0; color: var(--muted); }
 .shake-view.won { background: radial-gradient(circle at 50% 40%, #0f5a3a, #0b0b12); }
+.closing-share { display: flex; align-items: center; gap: 1rem; }
+.closing-share:empty { display: none; }
+.share-qr { border-radius: 12px; background: #fff; }
+.share-copy { display: flex; flex-direction: column; text-align: left; gap: .2rem; font-size: 1.2rem; }
