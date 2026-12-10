@@ -337,3 +337,13 @@ body.a11y-contrast { --bg: #000; --surface: #000; --surface-2: #111; --border: #
 body.a11y-contrast .q-item, body.a11y-contrast .btn, body.a11y-contrast .reaction-btn, body.a11y-contrast .input, body.a11y-contrast .a11y-opt { border: 2px solid #fff !important; }
 body.a11y-contrast .q-item.is-highlighted { outline: 4px solid #ffe14d; }
 .brand-link { text-decoration: none; cursor: pointer; } .brand-link:hover { opacity: .8; }
+
+/* ───────── portada grande (legible en miniatura) ───────── */
+.home .hero { min-height: 100vh; justify-content: center; gap: 1.1rem; padding-top: 2vh; }
+.home .hero .logo { font-size: clamp(5rem, 13vw, 11rem); line-height: .9; margin: 0; }
+.home .hero-title { font-size: clamp(2.4rem, 5.6vw, 5rem); line-height: 1.05; }
+.home .hero-quote { font-size: clamp(1.2rem, 2.2vw, 1.8rem); max-width: 34em; }
+.home .hero-mission { font-size: clamp(1.8rem, 3.8vw, 3.2rem); line-height: 1.1; }
+.home .a11y-badges li { font-size: clamp(1.1rem, 1.8vw, 1.6rem); padding: .55rem 1.2rem; border-width: 2px; }
+.home .hero-sub, .home .hero-hint { display: none; }
+.home .btn-xl { font-size: 1.5rem; padding: 1rem 2.4rem; }
