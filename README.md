@@ -10,7 +10,8 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 ## Puesta en marcha (5 minutos)
 
 1. Creá un proyecto en [supabase.com](https://supabase.com).
-2. **SQL Editor → New query** → pegá `supabase/schema.sql` → **Run**.
+2. **SQL Editor → New query** → pegá `supabase/schema.sql` → **Run**. Después hacé lo mismo con `supabase/002_votes_auth.sql`.
+   En **Authentication → Sign In / Providers** activá **Allow anonymous sign-ins**, y en **Rate Limits** subí el límite de usuarios anónimos (todo el público comparte la IP del Wi‑Fi).
 3. **Project Settings → API**: copiá `Project URL` y la `anon public` key en `public/config.js`.
 4. Levantá el servidor:
    ```bash
@@ -48,6 +49,6 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 ## Seguridad (RLS)
 
 - `anon` puede **leer** e **insertar** en `rooms`, `questions`, `reactions` (solo las columnas necesarias).
-- En `questions` solo puede **actualizar** `votes` y `highlighted` (grant por columna + policy de update).
-- Los votos usan la función `vote_question(qid)` para incrementar atómicamente.
-- 1 voto por pregunta por dispositivo, controlado en `localStorage` (no es anti‑trampa, es lo pedido).
+- En `questions` solo se puede **actualizar** `highlighted`. El contador `votes` lo mantiene la base con un trigger.
+- **Votos con Supabase Auth anónimo:** cada celu recibe un usuario anónimo sin login visible. La tabla `votes` tiene clave primaria `(question_id, user_id)` y RLS `user_id = auth.uid()`: la base rechaza el segundo voto aunque borres el `localStorage`.
+- `vote_question(qid)` inserta el voto y devuelve el total; un voto repetido devuelve `already_voted`.

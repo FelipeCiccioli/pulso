@@ -55,6 +55,19 @@ function toast(msg) {
   setTimeout(() => t.remove(), 2600);
 }
 
+// Cada celu es un usuario anónimo de Supabase Auth (sin login visible).
+let userPromise = null;
+function ensureUser() {
+  userPromise ??= (async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) return session.user;
+    const { data, error } = await supabase.auth.signInAnonymously();
+    if (error) { console.warn('Auth anónima:', error.message); userPromise = null; return null; }
+    return data.user;
+  })();
+  return userPromise;
+}
+
 async function getRoom(code) {
   const { data, error } = await supabase.from('rooms').select('*').eq('code', code).maybeSingle();
   if (error) throw error;
@@ -649,17 +662,33 @@ function JoinView(code) {
     const q = questions.get(id);
     q.votes += 1; renderList(); // optimista
     navigator.vibrate?.(10);
+    if (!(await ensureUser())) {
+      voted.delete(id); saveVotes(); q.votes -= 1; renderList();
+      return toast('No se pudo iniciar sesión para votar');
+    }
     const { data, error } = await supabase.rpc('vote_question', { qid: id });
     if (error) {
-      voted.delete(id); saveVotes(); q.votes -= 1; renderList();
-      toast('No se pudo votar');
+      q.votes -= 1;
+      // La base rechaza el segundo voto de la misma persona (clave única en votes).
+      if (/already_voted/.test(error.message)) toast('Ya votaste esta pregunta');
+      else { voted.delete(id); saveVotes(); toast('No se pudo votar'); }
+      renderList();
     } else if (typeof data === 'number') { q.votes = data; renderList(); }
+  }
+
+  // Votos que esta persona ya hizo, según la base (RLS: solo ve los suyos).
+  async function loadMyVotes() {
+    if (!(await ensureUser())) return;
+    const { data } = await supabase.from('votes').select('question_id');
+    (data || []).forEach((v) => voted.add(v.question_id));
+    saveVotes(); renderList();
   }
 
   (async () => {
     try { room = await getRoom(code); } catch (e) { return errorView('No pudimos conectar con la base.', e.message); }
     if (!alive) return;
     if (!room) return errorView(`No existe la sala ${code}.`, 'Revisá el código en la pantalla.');
+    loadMyVotes();
 
     channel = roomChannel(room, {
       presenceKey: deviceId,
