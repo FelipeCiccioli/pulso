@@ -336,3 +336,4 @@ body.a11y-big .vote-btn { font-size: 1.2rem; padding: .6rem .9rem; }
 body.a11y-contrast { --bg: #000; --surface: #000; --surface-2: #111; --border: #fff; --text: #fff; --muted: #f0f0f0; background: #000 !important; }
 body.a11y-contrast .q-item, body.a11y-contrast .btn, body.a11y-contrast .reaction-btn, body.a11y-contrast .input, body.a11y-contrast .a11y-opt { border: 2px solid #fff !important; }
 body.a11y-contrast .q-item.is-highlighted { outline: 4px solid #ffe14d; }
+.brand-link { text-decoration: none; cursor: pointer; } .brand-link:hover { opacity: .8; }

@@ -209,7 +209,7 @@ function HostView(code) {
   app.append(
     h('div', { class: 'host-grid' },
       h('aside', { class: 'host-side' },
-        h('div', { class: 'brand' }, 'Pulso'),
+        h('a', { class: 'brand brand-link', href: BASE, title: 'Volver al inicio', onclick: (e) => { e.preventDefault(); navigate('/'); } }, 'Pulso'),
         h('div', { class: 'qr-wrap' }, qrCanvas),
         h('div', { class: 'room-code' }, code),
         joinUrlEl,
@@ -1129,7 +1129,7 @@ function JoinView(code) {
 
   app.append(h('main', { class: 'join-wrap' },
     h('header', { class: 'join-header' },
-      h('div', { class: 'brand small' }, 'Pulso'),
+      h('a', { class: 'brand small brand-link', href: BASE, title: 'Volver al inicio', onclick: (e) => { e.preventDefault(); navigate('/'); } }, 'Pulso'),
       h('div', { class: 'pill' }, `Sala ${code}`),
       h('div', { class: 'pill' }, h('span', { class: 'live-dot' }), countEl),
     ),
