@@ -33,8 +33,12 @@ const deviceId = (() => {
 const sortQuestions = (list) =>
   [...list].sort((a, b) => b.votes - a.votes || new Date(a.created_at) - new Date(b.created_at));
 
+// Base de la app: '/' en local/Vercel, '/<repo>/' en GitHub Pages (lo define index.html).
+const BASE = window.PULSO_BASE || '/';
+const appUrl = (path) => BASE + path.replace(/^\//, '');
+
 function navigate(path) {
-  history.pushState({}, '', path);
+  history.pushState({}, '', appUrl(path));
   route();
 }
 
@@ -94,7 +98,7 @@ function errorView(title, detail) {
     h('h1', { class: 'logo' }, 'Pulso'),
     h('p', { class: 'muted big' }, title),
     detail ? h('p', { class: 'muted' }, detail) : null,
-    h('a', { class: 'btn', href: '/', onclick: (e) => { e.preventDefault(); navigate('/'); } }, 'Volver al inicio'),
+    h('a', { class: 'btn', href: BASE, onclick: (e) => { e.preventDefault(); navigate('/'); } }, 'Volver al inicio'),
   ));
 }
 
@@ -169,9 +173,9 @@ function HostView(code) {
   (async () => {
     let origin = location.origin;
     if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
-      try { const r = await fetch('/lan.json'); if (r.ok) origin = (await r.json()).origin || origin; } catch {}
+      try { const r = await fetch(appUrl('lan.json')); if (r.ok) origin = (await r.json()).origin || origin; } catch {}
     }
-    const url = `${origin}/join/${code}`;
+    const url = `${origin}${appUrl(`join/${code}`)}`;
     joinUrlEl.textContent = url.replace(/^https?:\/\//, '');
     await QRCode.toCanvas(qrCanvas, url, { width: 520, margin: 1, color: { dark: '#0b0b12', light: '#ffffff' } });
   })();
@@ -655,7 +659,8 @@ function route() {
     document.body.className = 'theme-dark';
     return mount(() => errorView('Falta configurar Supabase.', 'Completá SUPABASE_URL y SUPABASE_ANON_KEY en public/config.js y corré supabase/schema.sql.'));
   }
-  const path = location.pathname.replace(/\/+$/, '') || '/';
+  const rel = location.pathname.startsWith(BASE) ? location.pathname.slice(BASE.length - 1) : location.pathname;
+  const path = rel.replace(/\/+$/, '') || '/';
   let m;
   if ((m = path.match(/^\/host\/([A-Za-z]{4})$/))) {
     const code = m[1].toUpperCase();
@@ -665,7 +670,7 @@ function route() {
     const code = m[1].toUpperCase();
     return mount(() => JoinView(code));
   }
-  if (path !== '/') history.replaceState({}, '', '/');
+  if (path !== '/') history.replaceState({}, '', BASE);
   mount(HomeView);
 }
 

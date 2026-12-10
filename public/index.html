@@ -6,10 +6,17 @@
   <meta name="theme-color" content="#0b0b12">
   <title>Pulso</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💓</text></svg>">
-  <link rel="stylesheet" href="/styles.css">
+  <script>
+    // En GitHub Pages la app vive en /<repo>/; en local o Vercel/Netlify, en /.
+    window.PULSO_BASE = location.hostname.endsWith('github.io')
+      ? '/' + location.pathname.split('/')[1] + '/'
+      : '/';
+    document.write('<base href="' + window.PULSO_BASE + '">');
+  </script>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div id="app"></div>
-  <script type="module" src="/app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

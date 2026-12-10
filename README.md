@@ -1,6 +1,10 @@
 # Pulso
 
 Sala en vivo para charlas: el público participa desde el celu y todo aparece al instante en la pantalla del presentador.
+**Demo en vivo:** https://felipeciccioli.github.io/pulso/
+
+Hecho en el Supabase Builder Day Rosario (10/12/2026). Usa Supabase Postgres + RLS, Realtime (cambios de la base, presence y broadcast) y una función SQL para votos atómicos.
+
 Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 
 ## Puesta en marcha (5 minutos)
@@ -19,6 +23,8 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 > Funciona en Chrome Android y Safari iOS ≥ 14.5. Firefox no la soporta → solo texto.
 
 ## Deploy (HTTPS real, sin advertencias)
+
+- **GitHub Pages** (lo que usa la demo): `./deploy.sh` publica `public/` en la rama `gh-pages`. La app detecta que vive en `/pulso/`.
 
 - **Netlify**: arrastrá la carpeta `public/` a app.netlify.com/drop (ya incluye `_redirects`).
 - **Vercel**: `vercel` desde la raíz (usa `vercel.json`, sirve `public/`).
