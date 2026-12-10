@@ -136,19 +136,25 @@ function HomeView() {
   }
 
   const FEATURES = [
-    ['❓', 'Preguntas en vivo', 'Llegan al instante a la pantalla grande, ordenadas por votos.'],
-    ['🎤', 'Preguntá hablando', 'Mantené apretado, hablá y se transcribe sola (es-AR).'],
-    ['🔥', 'Reacciones', 'Cada toque sube flotando por la pantalla del presentador.'],
-    ['💬', 'Subtítulos en vivo', 'Lo que dice el presentador, en el celu y en pantalla. Accesible para personas sordas e hipoacúsicas.'],
-    ['⭐', 'Destacar', 'El presentador elige una pregunta y la muestra en grande.'],
-    ['👥', 'Quién está', 'Contador de conectados en tiempo real.'],
+    ['💬', 'Subtítulos en vivo', 'Lo que dice el presentador, en el celu y en la pantalla grande. Para personas sordas e hipoacúsicas.'],
+    ['🤟', 'Intérprete de LSA', 'Un recuadro fijo para el intérprete de lengua de señas, siempre visible.'],
+    ['🔊', 'Lectura en voz alta', 'El celu lee las preguntas y los subtítulos. Para personas ciegas o con baja visión.'],
+    ['🎤', 'Preguntá hablando', 'Mantené apretado y hablá: se transcribe sola. Para quien no puede o no quiere escribir.'],
+    ['🔠', 'Letra grande y contraste', 'Un toque y todo se lee mejor. Compatible con lectores de pantalla.'],
+    ['❓', 'Preguntas y votos', 'Llegan al instante a la pantalla grande, ordenadas por votos.'],
+    ['🔥', 'Reacciones y combos', 'Cada toque sube flotando por la pantalla del presentador.'],
+    ['💡', 'Show de luces', 'Los celus del público se encienden sincronizados. Sin estrobo.'],
   ];
 
   app.append(h('main', { class: 'home' },
     h('section', { class: 'hero' },
       h('h1', { class: 'logo' }, 'Pulso'),
-      h('p', { class: 'hero-title' }, 'Tu charla, en vivo.'),
-      h('p', { class: 'hero-sub muted' }, 'El público participa desde el celu —sin apps, sin login— y todo aparece al instante en la pantalla grande.'),
+      h('p', { class: 'hero-title' }, 'Tomale el pulso a tu charla.'),
+      h('p', { class: 'hero-quote' }, 'A veces la sala está tan apagada que hay que tomarle el pulso para saber si el público sigue ahí.'),
+      h('p', { class: 'hero-sub muted' }, 'Pulso hace accesibles las conferencias: subtítulos en vivo, intérprete de LSA, preguntas por voz y lectura en voz alta. Desde el celu, sin apps ni login.'),
+      h('p', { class: 'hero-mission' }, 'Que las buenas ideas viajen sin fronteras.'),
+      h('ul', { class: 'a11y-badges', 'aria-label': 'Para quién es Pulso' },
+        h('li', {}, '🦻 Para quien no oye'), h('li', {}, '👁️ Para quien no ve'), h('li', {}, '✍️ Para quien no puede escribir')),
       h('div', { class: 'hero-cta' },
         btn,
         h('form', { class: 'join-form', onsubmit: (e) => {
@@ -725,6 +731,68 @@ function joinLights() {
   };
 }
 
+// ───────────────────────── modo accesible (celu) ─────────────────────────
+// Lectura en voz alta (Web Speech Synthesis, es-AR), avisos para lectores de pantalla (aria-live),
+// letra grande, alto contraste y vibración. Preferencias en localStorage.
+function a11yMode() {
+  const KEY = 'pulso:a11y';
+  let o = { voice: false, caps: false, big: false, contrast: false };
+  try { o = { ...o, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch {}
+  const canSpeak = 'speechSynthesis' in window;
+  const live = h('div', { class: 'sr-only', 'aria-live': 'polite', role: 'status' });
+  const alert = h('div', { class: 'sr-only', 'aria-live': 'assertive', role: 'alert' });
+
+  const opt = (key, label, hint) => {
+    const b = h('button', { class: 'a11y-opt', role: 'switch', onclick: () => { o[key] = !o[key]; save(); if (key === 'voice' && o.voice) say('Lectura en voz alta activada'); } },
+      h('span', { class: 'a11y-opt-label' }, label), h('span', { class: 'a11y-opt-hint' }, hint));
+    b.dataset.key = key;
+    return b;
+  };
+  const opts = [
+    canSpeak ? opt('voice', '🔊 Leer en voz alta', 'Preguntas nuevas y destacadas') : null,
+    canSpeak ? opt('caps', '💬 Leer los subtítulos', 'Lo que dice el presentador') : null,
+    opt('big', '🔠 Letra grande', 'Todo más grande'),
+    opt('contrast', '◐ Alto contraste', 'Blanco sobre negro puro'),
+  ].filter(Boolean);
+  const panel = h('div', { class: 'a11y-panel hidden', id: 'a11y-panel' }, opts);
+  const button = h('button', { class: 'btn btn-ghost a11y-toggle', 'aria-expanded': 'false', 'aria-controls': 'a11y-panel',
+    onclick: () => { const open = panel.classList.toggle('hidden') === false; button.setAttribute('aria-expanded', String(open)); } }, '♿ Modo accesible');
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(o)); } catch {}
+    paint();
+  }
+  function paint() {
+    opts.forEach((b) => { const on = !!o[b.dataset.key]; b.setAttribute('aria-checked', String(on)); b.classList.toggle('is-on', on); });
+    document.body.classList.toggle('a11y-big', o.big);
+    document.body.classList.toggle('a11y-contrast', o.contrast);
+    if (!o.voice && !o.caps && canSpeak) speechSynthesis.cancel();
+  }
+  function say(text) {
+    if (!canSpeak) return;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'es-AR'; u.rate = 1.05;
+    const v = speechSynthesis.getVoices().find((x) => x.lang?.startsWith('es-AR')) || speechSynthesis.getVoices().find((x) => x.lang?.startsWith('es'));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+  }
+  paint();
+  return {
+    button, panel, regions: [live, alert],
+    newQuestion(q) {
+      live.textContent = `Nueva pregunta: ${q.text}`;
+      if (o.voice) say(`Nueva pregunta: ${q.text}`);
+    },
+    highlighted(q) {
+      alert.textContent = `Pregunta destacada: ${q.text}`;
+      navigator.vibrate?.([120, 60, 120]);
+      if (o.voice) { speechSynthesis.cancel(); say(`Pregunta destacada: ${q.text}`); }
+    },
+    caption(text) { if (o.caps && text) say(text); },
+    stop() { if (canSpeak) speechSynthesis.cancel(); document.body.classList.remove('a11y-big', 'a11y-contrast'); },
+  };
+}
+
 // ───────────────────────── cierre de la charla ─────────────────────────
 function countUp(el, to, ms = 1200) {
   const t0 = performance.now();
@@ -1056,6 +1124,7 @@ function JoinView(code) {
   const caps = joinCaptions();
   const closingView = h('div', { class: 'closing hidden' });
   const lightsView = joinLights();
+  const a11y = a11yMode();
   const shakeView = joinShake((event, payload) => channel?.send({ type: 'broadcast', event, payload }));
 
   app.append(h('main', { class: 'join-wrap' },
@@ -1064,14 +1133,15 @@ function JoinView(code) {
       h('div', { class: 'pill' }, `Sala ${code}`),
       h('div', { class: 'pill' }, h('span', { class: 'live-dot' }), countEl),
     ),
-    caps.openButton,
+    h('div', { class: 'join-tools' }, caps.openButton, a11y.button),
+    a11y.panel,
     reactionRow,
     voiceBlock,
     form,
     h('h3', { class: 'section-title small' }, 'Preguntas de la sala'),
     listEmpty,
     list,
-  ), caps.view, closingView, lightsView.view, shakeView.view);
+  ), caps.view, closingView, lightsView.view, shakeView.view, ...a11y.regions);
 
   function buildVoice() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1206,9 +1276,15 @@ function JoinView(code) {
     channel = roomChannel(room, {
       presenceKey: deviceId,
       onPresence: (n) => { countEl.textContent = `${n} en la sala`; },
-      onQuestion: (q) => { questions.set(q.id, q); renderList(); },
+      onQuestion: (q) => {
+        const prev = questions.get(q.id);
+        questions.set(q.id, q); renderList();
+        if (!prev) a11y.newQuestion(q);
+        else if (q.highlighted && !prev.highlighted) a11y.highlighted(q);
+      },
       onBroadcast: {
         ...caps.handlers,
+        caption_final: (p) => { caps.handlers.caption_final?.(p); a11y.caption(p.text); },
         ...lightsView.handlers,
         ...shakeView.handlers,
         closing: (summary) => {
@@ -1229,7 +1305,7 @@ function JoinView(code) {
     });
   })();
 
-  return () => { alive = false; shakeView.stop(); channel && supabase.removeChannel(channel); };
+  return () => { alive = false; shakeView.stop(); a11y.stop(); channel && supabase.removeChannel(channel); };
 }
 
 // ───────────────────────── router ─────────────────────────

@@ -46,6 +46,20 @@ Sin build: HTML + ES modules (supabase-js y qrcode desde jsDelivr).
 - Chrome corta el reconocimiento cada tanto; Pulso lo reinicia solo.
 - Usá un micrófono decente cerca del presentador: la calidad depende mucho de eso.
 
+## La idea
+
+> A veces la sala está tan apagada que hay que tomarle el pulso para saber si el público sigue ahí.
+
+**Pulso hace accesibles las conferencias: que las buenas ideas viajen sin fronteras.** Para quien no oye (subtítulos en vivo, intérprete de LSA), para quien no ve (lectura en voz alta, lectores de pantalla, letra grande y alto contraste) y para quien no puede escribir (preguntas por voz).
+
+## ♿ Modo accesible (celu)
+
+- 🔊 **Leer en voz alta** las preguntas nuevas y la destacada (Web Speech Synthesis, es-AR), y opcionalmente 💬 **los subtítulos**.
+- 🔠 **Letra grande** y ◐ **alto contraste** (blanco sobre negro puro, bordes marcados).
+- Avisos `aria-live` para VoiceOver y TalkBack, foco visible y opciones como `role="switch"`.
+- 📳 Vibración cuando el presentador destaca una pregunta.
+- Las preferencias quedan guardadas en el celu.
+
 ## Accesibilidad: intérprete de LSA
 
 - En la pantalla grande, **🤟 Intérprete LSA** (o la tecla **I**) abre una cámara y muestra al intérprete de lengua de señas argentina en un recuadro fijo, por encima de los subtítulos y de las preguntas destacadas.
